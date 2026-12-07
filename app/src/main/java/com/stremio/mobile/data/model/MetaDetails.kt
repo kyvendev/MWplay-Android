@@ -17,4 +17,6 @@ data class MetaDetails(
     val translatingDescription: Boolean = false,
     /** [description] was translated automatically. */
     val descriptionTranslated: Boolean = false,
+    /** "Semelhantes": titles of the same type and genres, from an installed catalog. */
+    val similar: List<CatalogItem> = emptyList(),
 )

@@ -1,10 +1,10 @@
 package com.stremio.mobile.data.model
 
 enum class StreamSortCriterion(val label: String) {
-    DEFAULT("Default"),
+    DEFAULT("Recomendado"),
     SEEDS("Seeds"),
-    SIZE("Size"),
-    QUALITY("Quality"),
+    SIZE("Tamanho"),
+    QUALITY("Qualidade"),
 }
 
 /** Quality tags ranked best-first; unrecognized/missing quality ranks last. */

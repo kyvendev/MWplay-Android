@@ -5,6 +5,7 @@ import com.stremio.mobile.core.extensions.optNullableString
 import com.stremio.mobile.core.extensions.use
 import com.stremio.mobile.data.model.CatalogItem
 import com.stremio.mobile.data.model.CatalogShelf
+import com.stremio.mobile.data.model.SimilarTitles
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
@@ -107,6 +108,33 @@ class CatalogRepository(private val core: StremioCore) {
                 emptyList()
             }
         }
+    }
+
+    /** Catalogs of the installed addons, as [SimilarTitles] needs them. */
+    fun similarCatalogSources(addons: List<com.stremio.core.types.addon.AddonDescriptor>): List<SimilarTitles.CatalogSource> =
+        addons.flatMap { addon ->
+            addon.manifest.catalogs.map { catalog ->
+                val full = catalog.extra.full?.props
+                val short = catalog.extra.short
+                val genreProp = full?.firstOrNull { it.name.equals("genre", ignoreCase = true) }
+                SimilarTitles.CatalogSource(
+                    transportUrl = addon.transportUrl,
+                    addonId = addon.manifest.id,
+                    catalogId = catalog.id,
+                    type = catalog.type,
+                    genreOptions = genreProp?.options.orEmpty(),
+                    supportsGenre = genreProp != null || short?.supported?.any { it.equals("genre", ignoreCase = true) } == true,
+                    needsOtherExtra = full?.any { it.isRequired && !it.name.equals("genre", ignoreCase = true) } == true ||
+                        short?.required?.any { !it.equals("genre", ignoreCase = true) } == true,
+                )
+            }
+        }
+
+    /** Titles like [type]/[id], by its [genres] (English names, as the addon sends them). Network: call off the main thread. */
+    fun similarTitles(sources: List<SimilarTitles.CatalogSource>, type: String, id: String, genres: List<String>): List<CatalogItem> {
+        val source = SimilarTitles.pickCatalog(sources, type) ?: return emptyList()
+        val pages = SimilarTitles.endpoints(source, genres).mapNotNull { endpoint -> runCatching { fetchCatalog(endpoint) }.getOrNull() }
+        return SimilarTitles.merge(pages, excludeId = id)
     }
 
     fun fetchCatalog(endpoint: String): List<CatalogItem> {

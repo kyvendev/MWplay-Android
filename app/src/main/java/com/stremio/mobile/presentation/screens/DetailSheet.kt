@@ -99,6 +99,7 @@ fun DetailSheet(
     onBack: () -> Unit,
     onToggleLibrary: () -> Unit,
     onOpenStreams: () -> Unit,
+    onOpenSimilar: (com.stremio.mobile.data.model.CatalogItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val configuration = LocalConfiguration.current
@@ -126,6 +127,7 @@ fun DetailSheet(
             onBack = onBack,
             onToggleLibrary = onToggleLibrary,
             onOpenStreams = onOpenStreams,
+            onOpenSimilar = onOpenSimilar,
             listRequester = listRequester,
             watchRequester = watchRequester,
             modifier = modifier,
@@ -233,6 +235,7 @@ fun DetailSheet(
                     tint = AccentGreen,
                 )
             }
+            SimilarTitlesRow(items = details.similar, onOpen = onOpenSimilar, posterWidth = 104.dp, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }
@@ -319,6 +322,7 @@ private fun TvDetailLayout(
     onBack: () -> Unit,
     onToggleLibrary: () -> Unit,
     onOpenStreams: () -> Unit,
+    onOpenSimilar: (com.stremio.mobile.data.model.CatalogItem) -> Unit = {},
     listRequester: FocusRequester,
     watchRequester: FocusRequester,
     modifier: Modifier = Modifier,
@@ -458,6 +462,7 @@ private fun TvDetailLayout(
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
+            SimilarTitlesRow(items = details.similar, onOpen = onOpenSimilar, posterWidth = 118.dp, modifier = Modifier.padding(top = 10.dp))
         }
     }
 }
@@ -500,5 +505,34 @@ private fun TvDetailButton(
         Icon(imageVector, contentDescription = null, tint = contentColor, modifier = Modifier.size(TvIconSize))
         Spacer(Modifier.width(8.dp))
         Text(label, color = contentColor, fontSize = TvTextBodyLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+/** "Semelhantes": other titles like this one, to keep browsing from the detail page. */
+@Composable
+private fun SimilarTitlesRow(
+    items: List<com.stremio.mobile.data.model.CatalogItem>,
+    onOpen: (com.stremio.mobile.data.model.CatalogItem) -> Unit,
+    posterWidth: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+) {
+    if (items.isEmpty()) return
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Semelhantes", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        androidx.compose.foundation.lazy.LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 6.dp, horizontal = 2.dp),
+            modifier = Modifier.focusGroup(),
+        ) {
+            items(items.size, key = { items[it].type + ":" + items[it].id }) { index ->
+                val item = items[index]
+                com.stremio.mobile.presentation.components.PosterTile(
+                    item = item,
+                    mode = if (item.type == "series") com.stremio.mobile.presentation.components.ShelfMode.Series else com.stremio.mobile.presentation.components.ShelfMode.Movie,
+                    onClick = { onOpen(item) },
+                    modifier = Modifier.width(posterWidth),
+                )
+            }
+        }
     }
 }

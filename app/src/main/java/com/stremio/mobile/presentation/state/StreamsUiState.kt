@@ -21,6 +21,13 @@ data class StreamsUiState(
     val releaseDateLabel: String? = null,
     val selectedProvider: String? = null,
     val sortCriterion: StreamSortCriterion = StreamSortCriterion.DEFAULT,
+    /** The best source is being found and started without asking (see MainViewModel.autoPlay). */
+    val autoPlaying: Boolean = false,
+    val autoStatus: String? = null,
+    /** No source played: the message for the "try again / choose a source" dialog. */
+    val autoFailure: String? = null,
+    /** Key of the stream playing now, marked in the player's source list. */
+    val currentKey: String? = null,
 ) {
     /** Series with no episode chosen yet show the episode picker; everything else shows streams. */
     val showingEpisodes: Boolean get() = isSeries && selectedVideoId == null

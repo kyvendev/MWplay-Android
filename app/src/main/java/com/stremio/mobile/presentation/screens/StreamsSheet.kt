@@ -57,6 +57,7 @@ import com.stremio.mobile.data.model.StreamSortCriterion
 import com.stremio.mobile.data.model.parseSeedCount
 import com.stremio.mobile.data.model.parseSizeBytes
 import com.stremio.mobile.data.model.qualityScore
+import com.stremio.mobile.presentation.components.StreamBadges
 import com.stremio.mobile.presentation.components.ThemedCard
 import com.stremio.mobile.presentation.components.ThemedChip
 import com.stremio.mobile.presentation.components.ThemedIconButton
@@ -260,10 +261,10 @@ private fun StreamRow(option: StreamOption, enabled: Boolean, onSelect: () -> Un
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    option.quality?.let { Box(Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFF3B3F55)).padding(horizontal = 7.dp, vertical = 3.dp)) { Text(it.uppercase(), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) } }
                     if (option.addonTitle.isNotBlank()) Box(Modifier.clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = .10f)).border(1.dp, Color.White.copy(alpha = .18f), RoundedCornerShape(4.dp)).padding(horizontal = 7.dp, vertical = 3.dp)) { Text(option.addonTitle, color = Color(0xFFD3C6FF), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
                     Text(option.name, color = Color.White, fontSize = TvTextBodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 }
+                StreamBadges(option, modifier = Modifier.padding(top = 5.dp))
                 val cleanDesc = option.cleanDescription ?: option.description ?: option.addonTitle
                 if (cleanDesc.isNotBlank()) { Spacer(Modifier.height(4.dp)); Text(cleanDesc, color = MutedText, fontSize = TvTextLabel, lineHeight = 18.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
             }

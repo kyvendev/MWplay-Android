@@ -50,6 +50,8 @@ data class PlaybackLoadingInfo(
     val backdropUrl: String?,
     val episodeLabel: String? = null,
     val episodeTitle: String? = null,
+    /** What the automatic source search is doing ("Procurando a melhor fonte…"). */
+    val status: String? = null,
 )
 
 /** Maps the item/episode that is being prepared for playback. No extra requests are made. */
@@ -69,6 +71,7 @@ fun StreamsUiState.toPlaybackLoadingInfo(): PlaybackLoadingInfo? {
         backdropUrl = item.background ?: episode?.thumbnail ?: item.poster,
         episodeLabel = episodeLabel,
         episodeTitle = episode?.title?.takeIf { it.isNotBlank() && isSeries },
+        status = autoStatus,
     )
 }
 
@@ -173,7 +176,7 @@ internal fun PlaybackLoadingContent(
                 )
             }
             Text(
-                text = "Preparando a reprodução",
+                text = info.status ?: "Preparando a reprodução",
                 color = MutedText.copy(alpha = 0.8f),
                 fontSize = 14.sp,
                 letterSpacing = 0.5.sp,

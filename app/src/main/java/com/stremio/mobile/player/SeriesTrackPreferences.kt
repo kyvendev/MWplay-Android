@@ -68,6 +68,8 @@ object TrackDefaults {
     ): PlayerTrackOption? {
         savedTrackId?.let { id -> tracks.firstOrNull { it.id == id } }?.let { return it }
         series?.audioLanguage?.let { language -> tracks.firstOrNull { it.matchesLanguage(language) } }?.let { return it }
+        // Portuguese whenever the stream has it, Brazilian first.
+        PortugueseTracks.best(tracks)?.let { return it }
         return tracks.firstOrNull { it.matchesLanguage(profileLanguage) }
     }
 
@@ -79,12 +81,22 @@ object TrackDefaults {
         series: SeriesTrackPreference?,
         settingsLanguage: String?,
         autoSelect: Boolean,
+        /**
+         * Whether the audio that plays is Portuguese; null keeps the profile rules. Without a
+         * Portuguese dub, Portuguese subtitles are turned on; with one, subtitles stay off.
+         */
+        audioPortuguese: Boolean? = null,
         originPriority: (PlayerTrackOption) -> Int,
     ): SubtitleDefault {
         val sameStream = savedId != null || savedLanguage != null
         if (!sameStream && series != null && (series.subtitlesOff || series.subtitleLanguage != null)) {
             if (series.subtitlesOff) return SubtitleDefault.Off
             return bestFor(tracks, series.subtitleLanguage, originPriority)?.let { SubtitleDefault.Select(it) } ?: SubtitleDefault.Wait
+        }
+        if (!sameStream && audioPortuguese != null) {
+            if (audioPortuguese) return SubtitleDefault.Off
+            val ordered = tracks.sortedWith(compareByDescending<PlayerTrackOption> { it.embedded }.thenBy(originPriority))
+            return PortugueseTracks.best(ordered)?.let { SubtitleDefault.Select(it) } ?: SubtitleDefault.Wait
         }
         if (settingsLanguage == null || !autoSelect) return SubtitleDefault.Off
         if (tracks.isEmpty()) return SubtitleDefault.Wait
@@ -99,4 +111,22 @@ object TrackDefaults {
             .firstOrNull()
 
     private fun PlayerTrackOption.matchesLanguage(language: String?) = LanguageCatalog.matches(languageCode ?: this.language, language)
+}
+
+/** Portuguese tracks, told apart by their language codes (`pob` = pt-BR, `por` = pt / pt-PT). */
+object PortugueseTracks {
+    private const val BRAZILIAN = "pob"
+    private const val PORTUGUESE = "por"
+    private val brazilLabel = Regex("bra[sz]il|pt[-_ ]?br", RegexOption.IGNORE_CASE)
+
+    fun isPortuguese(track: PlayerTrackOption): Boolean = code(track).let { it == BRAZILIAN || it == PORTUGUESE }
+
+    fun isBrazilian(track: PlayerTrackOption): Boolean =
+        code(track) == BRAZILIAN || (code(track) == PORTUGUESE && brazilLabel.containsMatchIn(track.label))
+
+    /** The Brazilian track when one is marked as such, otherwise the first Portuguese one. */
+    fun best(tracks: List<PlayerTrackOption>): PlayerTrackOption? =
+        tracks.firstOrNull { isBrazilian(it) } ?: tracks.firstOrNull { isPortuguese(it) }
+
+    private fun code(track: PlayerTrackOption): String? = LanguageCatalog.toCode(track.languageCode ?: track.language)
 }

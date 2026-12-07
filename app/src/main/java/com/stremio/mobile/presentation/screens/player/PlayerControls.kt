@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -70,6 +71,8 @@ data class PlayerControlsState(
     val volumeFraction: Float,
     val seekStepMs: Long = 10_000L,
     val canPlayNext: Boolean = false,
+    /** More than one source was found: the "Fontes" button lets the user pick another. */
+    val canSelectSource: Boolean = false,
 )
 
 class PlayerControlsActions(
@@ -85,6 +88,7 @@ class PlayerControlsActions(
     val onShowAudio: () -> Unit,
     val onToggleStats: () -> Unit,
     val onPlayNext: () -> Unit = {},
+    val onShowSources: () -> Unit = {},
 )
 
 @Composable
@@ -141,6 +145,7 @@ private fun TvPlayerControls(state: PlayerControlsState, actions: PlayerControls
                     if (state.canSelectSubtitles) TvIconButton(Icons.Outlined.Subtitles, "Legendas", 50, actions.onShowSubtitles)
                     if (state.canSelectAudio) TvIconButton(Icons.Outlined.Audiotrack, "Áudio", 50, actions.onShowAudio)
                     if (state.canPlayNext) TvIconButton(Icons.Outlined.SkipNext, "Próximo episódio", 50, actions.onPlayNext)
+                    if (state.canSelectSource) TvTextButton("Fontes", Icons.Outlined.SwapHoriz, actions.onShowSources)
                     TvTextButton(resizeLabel(state.resizeMode), Icons.Outlined.AspectRatio, actions.onCycleAspect)
                     if (state.hasInfoHash) TvIconButton(Icons.Outlined.Info, "Informações", 50, actions.onToggleStats)
                 }
