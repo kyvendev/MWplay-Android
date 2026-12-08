@@ -307,6 +307,11 @@ class MainViewModel(
         initialValue = MainUiState(),
     )
 
+    // Declared before init: observeAddons (started there) fills them.
+    private val installedAddonDescriptors = LinkedHashMap<String, com.stremio.core.types.addon.AddonDescriptor>()
+    private val similarCache = HashMap<String, List<CatalogItem>>()
+    private var similarJobKey: String? = null
+
     init {
         observeBoard()
         observeContinueWatching()
@@ -1644,6 +1649,12 @@ class MainViewModel(
 
     /** Called when ExoPlayer reaches the end of the current stream. */
     fun onPlaybackEnded() {
+        // An engine can report "ended" when the stream fails before any picture (VLC does on a
+        // broken link): that is a source that didn't play, not the end of the video.
+        if (streams.value.autoPlaying && playerOpen.value) {
+            onSourceFailed()
+            return
+        }
         playbackRepository.reportEnded()
         val next = nextVideo.value
         if (profileSettings.value?.bingeWatching == true && next != null) {
@@ -2298,9 +2309,6 @@ class MainViewModel(
 
     // region similar titles ---------------------------------------------------------------------
 
-    private val installedAddonDescriptors = LinkedHashMap<String, com.stremio.core.types.addon.AddonDescriptor>()
-    private val similarCache = HashMap<String, List<CatalogItem>>()
-    private var similarJobKey: String? = null
 
     /** Fills "Semelhantes" of the details being shown; never delays the details themselves. */
     private fun loadSimilar(type: String, id: String, genres: List<String>) {

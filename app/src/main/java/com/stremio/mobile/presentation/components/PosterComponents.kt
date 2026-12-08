@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Brush
@@ -261,6 +262,8 @@ fun rememberPosterGridColumns(): Int {
 fun PosterGridRow(
     items: List<CatalogItem>,
     columns: Int,
+    /** Where D-pad up goes from this row (the row has no focusable directly above every poster). */
+    upTarget: FocusRequester? = null,
     onItemClick: (CatalogItem) -> Unit,
 ) {
     Row(
@@ -270,7 +273,7 @@ fun PosterGridRow(
         horizontalArrangement = Arrangement.spacedBy(TvShelfSpacing),
     ) {
         items.forEach { item ->
-            Box(modifier = Modifier.weight(1f)) {
+            Box(modifier = Modifier.weight(1f).then(if (upTarget != null) Modifier.focusProperties { up = upTarget } else Modifier)) {
                 PosterTile(
                     item = item,
                     mode = if (item.type == "series") ShelfMode.Series else ShelfMode.Movie,

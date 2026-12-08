@@ -63,6 +63,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -362,29 +363,14 @@ fun StremioMobileApp(viewModel: MainViewModel, showIntro: Boolean = false) {
                     title = { Text(text = "Não foi possível reproduzir", color = Color.White, fontWeight = FontWeight.Bold) },
                     text = { Text(text = message, color = MutedText) },
                     confirmButton = {
-                        androidx.compose.material3.TextButton(
-                            modifier = Modifier.tvDialogInitialFocus().tvFocusTarget(cornerRadius = 14.dp, focusedScale = 1f),
-                            onClick = viewModel::retryAutoPlay,
-                        ) {
-                            Text(text = "Tentar novamente", color = AccentPurple, fontWeight = FontWeight.Bold)
-                        }
+                        DialogTextButton("Tentar novamente", AccentPurple, viewModel::retryAutoPlay, Modifier.tvDialogInitialFocus(), bold = true)
                     },
                     dismissButton = {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (streamsState.streams.isNotEmpty()) {
-                                androidx.compose.material3.TextButton(
-                                    modifier = Modifier.tvFocusTarget(cornerRadius = 14.dp, focusedScale = 1f),
-                                    onClick = viewModel::chooseSourceManually,
-                                ) {
-                                    Text(text = "Escolher fonte", color = Color.White)
-                                }
+                                DialogTextButton("Escolher fonte", Color.White, viewModel::chooseSourceManually)
                             }
-                            androidx.compose.material3.TextButton(
-                                modifier = Modifier.tvFocusTarget(cornerRadius = 14.dp, focusedScale = 1f),
-                                onClick = viewModel::dismissAutoPlayFailure,
-                            ) {
-                                Text(text = "Fechar", color = MutedText)
-                            }
+                            DialogTextButton("Fechar", MutedText, viewModel::dismissAutoPlayFailure)
                         }
                     },
                     containerColor = Color(0xFF2A2935),
@@ -1209,7 +1195,7 @@ private fun BoardScreen(
                         val chunks = items.chunked(gridColumns)
                         chunks.forEach { rowItems ->
                             item(contentType = "poster-row") {
-                                PosterGridRow(rowItems, gridColumns, onOpenDetails)
+                                PosterGridRow(rowItems, gridColumns, onItemClick = onOpenDetails)
                             }
                         }
                     }
@@ -1225,8 +1211,10 @@ private fun BoardScreen(
                         )
                     }
                     val items = state.library.items
+                    val libraryActionsFocus = FocusRequester()
                     item {
                         LibraryActionsRow(
+                            focusRequester = libraryActionsFocus,
                             hasItems = items.isNotEmpty(),
                             managing = libraryManaging,
                             clearing = libraryClearing,
@@ -1240,9 +1228,9 @@ private fun BoardScreen(
                         item { EmptyState("Adicione filmes e séries pela tela de detalhes para montar sua biblioteca.") }
                     } else {
                         val chunks = items.chunked(gridColumns)
-                        chunks.forEach { rowItems ->
+                        chunks.forEachIndexed { rowIndex, rowItems ->
                             item(contentType = "poster-row") {
-                                PosterGridRow(rowItems, gridColumns) { item ->
+                                PosterGridRow(rowItems, gridColumns, upTarget = if (rowIndex == 0) libraryActionsFocus else null) { item ->
                                     if (libraryManaging) pendingLibraryRemoval = item else onOpenDetails(item)
                                 }
                             }
@@ -1585,6 +1573,7 @@ fun DropdownFilter(
 /** "Gerenciar" / "Limpar biblioteca" / "Desfazer": reachable with the D-pad, below the filters. */
 @Composable
 private fun LibraryActionsRow(
+    focusRequester: FocusRequester,
     hasItems: Boolean,
     managing: Boolean,
     clearing: Boolean,
@@ -1598,7 +1587,11 @@ private fun LibraryActionsRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.focusRequester(focusRequester).focusGroup(),
+        ) {
             if (hasItems) {
                 com.stremio.mobile.presentation.components.ThemedChip(selected = managing, enabled = !clearing, onClick = onToggleManaging) {
                     Text(if (managing) "Concluir" else "Gerenciar", color = if (managing) Color.White else MutedText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -1624,6 +1617,26 @@ private fun LibraryActionsRow(
     }
 }
 
+/** Dialog action: its label turns white while focused, so it reads on the purple focus fill. */
+@Composable
+private fun DialogTextButton(
+    label: String,
+    color: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    bold: Boolean = false,
+) {
+    var focused by remember { mutableStateOf(false) }
+    androidx.compose.material3.TextButton(
+        modifier = modifier
+            .onFocusChanged { focused = it.isFocused }
+            .tvFocusTarget(cornerRadius = 14.dp, focusedScale = 1f),
+        onClick = onClick,
+    ) {
+        Text(text = label, color = if (focused) Color.White else color, fontWeight = if (bold) FontWeight.Bold else null)
+    }
+}
+
 @Composable
 private fun LibraryConfirmDialog(
     title: String,
@@ -1637,21 +1650,11 @@ private fun LibraryConfirmDialog(
         title = { Text(text = title, color = Color.White, fontWeight = FontWeight.Bold) },
         text = { Text(text = message, color = MutedText) },
         confirmButton = {
-            androidx.compose.material3.TextButton(
-                modifier = Modifier.tvFocusTarget(cornerRadius = 14.dp, focusedScale = 1f),
-                onClick = onConfirm,
-            ) {
-                Text(text = confirmLabel, color = Color(0xFFFF8A80), fontWeight = FontWeight.Bold)
-            }
+            DialogTextButton(confirmLabel, Color(0xFFFF8A80), onConfirm, bold = true)
         },
         dismissButton = {
             // Focus starts on "Cancelar": OK pressed by accident removes nothing.
-            androidx.compose.material3.TextButton(
-                modifier = Modifier.tvDialogInitialFocus().tvFocusTarget(cornerRadius = 14.dp, focusedScale = 1f),
-                onClick = onDismiss,
-            ) {
-                Text(text = "Cancelar", color = MutedText)
-            }
+            DialogTextButton("Cancelar", MutedText, onDismiss, Modifier.tvDialogInitialFocus())
         },
         containerColor = Color(0xFF2A2935),
         shape = RoundedCornerShape(20.dp),
