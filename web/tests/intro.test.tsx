@@ -117,7 +117,10 @@ describe('first-install defaults', () => {
       .map((action) => action.args!.args!);
 
   function renderSignedIn() {
-    const fake = createFakeCore({ ctx: ctxFixture(true) });
+    // A profile from before: other languages, as the core creates it.
+    const ctx = ctxFixture(true);
+    ctx.profile.settings = { ...ctx.profile.settings, interfaceLanguage: 'eng', audioLanguage: null, subtitlesLanguage: null };
+    const fake = createFakeCore({ ctx });
     const view = render(
       <CoreProvider core={fake.core}>
         <App />
@@ -138,22 +141,24 @@ describe('first-install defaults', () => {
     expect(firstRunDefaultsPending()).toBe(false);
   });
 
-  it('reopening never overwrites later changes', async () => {
-    decideFirstRunDefaults();
-    const first = renderSignedIn();
-    await waitFor(() => expect(settingsUpdates(first.fake)).toHaveLength(1));
-    first.view.unmount();
-    decideFirstRunDefaults();
-    const { fake } = renderSignedIn();
-    await screen.findAllByRole('navigation');
-    expect(settingsUpdates(fake)).toHaveLength(0);
-  });
-
-  it('existing users (core data already in this browser) keep their settings', async () => {
+  it('existing users are moved to Portuguese (Brazil) too, keeping every other preference', async () => {
     localStorage.setItem('mwplay.core.profile', '{}');
     decideFirstRunDefaults();
     expect(firstRunDefaultsPending()).toBe(false);
     const { fake } = renderSignedIn();
+    await waitFor(() => expect(settingsUpdates(fake)).toHaveLength(1));
+    expect(settingsUpdates(fake)[0]).toMatchObject({ interfaceLanguage: 'por', audioLanguage: 'por', subtitlesLanguage: 'pob', subtitlesSize: ctxFixture(true).profile.settings.subtitlesSize });
+  });
+
+  it('a profile already in Portuguese (Brazil) is left alone', async () => {
+    const ctx = ctxFixture(true);
+    ctx.profile.settings = { ...ctx.profile.settings, interfaceLanguage: 'por', audioLanguage: 'por', subtitlesLanguage: 'pob' };
+    const fake = createFakeCore({ ctx });
+    render(
+      <CoreProvider core={fake.core}>
+        <App />
+      </CoreProvider>,
+    );
     await screen.findAllByRole('navigation');
     expect(settingsUpdates(fake)).toHaveLength(0);
   });

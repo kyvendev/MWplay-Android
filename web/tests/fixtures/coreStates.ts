@@ -124,9 +124,11 @@ export function ctxFixture(authenticated: boolean): Ctx {
       addons: [],
       settings: {
         streamingServerUrl: 'http://127.0.0.1:11470/',
-        subtitlesLanguage: null,
+        // MW Play profiles are always in Portuguese (Brazil).
+        interfaceLanguage: 'por',
+        subtitlesLanguage: 'pob',
         subtitlesSize: 100,
-        audioLanguage: null,
+        audioLanguage: 'por',
         seekTimeDuration: 10000,
         bingeWatching: true,
       },

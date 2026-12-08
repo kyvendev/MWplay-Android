@@ -60,11 +60,18 @@ function markApplied(storage: Store | null = browserStorage()) {
   }
 }
 
-/** Applies the defaults once, on the first signed-in profile of a fresh installation. */
+const languagesDiffer = (settings: ProfileSettings) =>
+  (Object.keys(FIRST_RUN_PROFILE_DEFAULTS) as (keyof typeof FIRST_RUN_PROFILE_DEFAULTS)[]).some((key) => settings[key] !== FIRST_RUN_PROFILE_DEFAULTS[key]);
+
+/**
+ * MW Play is always in Portuguese (Brazil): interface, audio and subtitle languages are kept at
+ * "por" / "pob" on the signed-in profile, for new and existing users alike. Only those three
+ * fields are touched; every other preference stays as it is.
+ */
 export function useFirstRunDefaults(core: StremioCore, settings: ProfileSettings | null | undefined, signedIn: boolean) {
   useEffect(() => {
-    if (!settings || !signedIn || !firstRunDefaultsPending()) return;
-    markApplied();
-    core.updateSettings({ ...settings, ...FIRST_RUN_PROFILE_DEFAULTS });
+    if (!settings || !signedIn) return;
+    if (firstRunDefaultsPending()) markApplied();
+    if (languagesDiffer(settings)) core.updateSettings({ ...settings, ...FIRST_RUN_PROFILE_DEFAULTS });
   }, [core, settings, signedIn]);
 }

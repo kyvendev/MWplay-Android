@@ -807,10 +807,11 @@ function PlayerView({
   useEffect(() => {
     if (autoAudioDone.current || !started || !streamState.current || audioTracks.length < 2) return;
     autoAudioDone.current = true;
+    // Always Portuguese (Brazil) first, then Portuguese; only then the track saved for the title.
     const pick =
-      pickAudioTrack(audioTracks, streamState.current.audioTrack, null) ??
       audioTracks.find((track) => normalizeLanguage(track.language) === PT_BR) ??
       audioTracks.find((track) => languageBase(track.language) === 'pt') ??
+      pickAudioTrack(audioTracks, streamState.current.audioTrack, null) ??
       pickAudioTrack(audioTracks, null, settings?.audioLanguage);
     if (pick && !pick.selected) {
       engine.current?.selectAudioTrack(pick.id);

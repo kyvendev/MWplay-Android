@@ -4,14 +4,6 @@ import { useCore, useCoreState } from '../../services/stremio/CoreProvider';
 import { APP_VERSION } from '../../shared/config';
 import { useIntroSettings } from '../player/introSkip';
 
-const SUBTITLE_LANGUAGES: { value: string | null; label: string }[] = [
-  { value: null, label: 'Nenhum' },
-  { value: 'pob', label: 'Português (Brasil)' },
-  { value: 'por', label: 'Português' },
-  { value: 'eng', label: 'Inglês' },
-  { value: 'spa', label: 'Espanhol' },
-];
-
 /**
  * Settings that exist on the apps and make sense in a browser. Profile settings are core settings
  * (same semantics and storage as Android: synced with the account), not a parallel web copy.
@@ -53,19 +45,8 @@ export function SettingsPage({ uiPreference, onUiPreference }: { uiPreference: U
         {settings && (
           <section className="settings__card" aria-label="Legendas">
             <div className="settings__row">
-              <label htmlFor="sub-lang">Idioma das legendas</label>
-              <select
-                id="sub-lang"
-                className="select focusable"
-                value={settings.subtitlesLanguage ?? ''}
-                onChange={(event) => update({ subtitlesLanguage: event.target.value || null })}
-              >
-                {SUBTITLE_LANGUAGES.map((language) => (
-                  <option key={language.label} value={language.value ?? ''}>
-                    {language.label}
-                  </option>
-                ))}
-              </select>
+              <span>Idioma do áudio e das legendas</span>
+              <span className="settings__hint">Português (Brasil)</span>
             </div>
             <div className="settings__row">
               <label htmlFor="sub-size">Tamanho das legendas</label>
