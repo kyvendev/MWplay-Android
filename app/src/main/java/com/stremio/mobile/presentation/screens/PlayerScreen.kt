@@ -1414,7 +1414,7 @@ fun SourcesDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f, fill = false),
                 ) {
-                    itemsIndexed(sources, key = { _, option -> option.key }) { _, option ->
+                    itemsIndexed(sources, key = { _, option -> option.key }) { index, option ->
                         val selected = option.key == currentKey
                         Column(
                             modifier = Modifier
@@ -1427,7 +1427,7 @@ fun SourcesDialog(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                text = (if (selected) "▶ " else "") + option.name.replace('\n', ' '),
+                                text = (if (selected) "▶ " else "") + com.stremio.mobile.presentation.components.sourceDisplayName(index),
                                 color = if (selected) Color.White else Color(0xFFE2E2E6),
                                 fontSize = 14.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -1435,9 +1435,6 @@ fun SourcesDialog(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             com.stremio.mobile.presentation.components.StreamBadges(option)
-                            (option.cleanDescription ?: option.description)?.takeIf { it.isNotBlank() }?.let {
-                                Text(text = it, color = MutedText, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
                         }
                     }
                 }

@@ -157,6 +157,7 @@ fun StremioMobileApp(viewModel: MainViewModel, showIntro: Boolean = false) {
                     onShelfVisible = viewModel::onShelfVisible,
                     onSelectLibraryFilter = viewModel::selectLibraryFilter,
                     onSelectDiscoverFilter = viewModel::selectDiscoverFilter,
+                    onLoadMoreDiscover = viewModel::loadMoreDiscover,
                     onUpdateProfileSettings = viewModel::updateProfileSettings,
                     introSkipSettings = viewModel.introSkipSettings.collectAsStateWithLifecycle().value,
                     onUpdateIntroSkipSettings = viewModel::updateIntroSkipSettings,
@@ -477,22 +478,12 @@ fun StremioMobileApp(viewModel: MainViewModel, showIntro: Boolean = false) {
                             )
                         },
                         text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    text = "Version ${update.info.versionName} is ready to install.",
-                                    color = Color.White,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = update.info.releaseNotes.ifBlank { "Uma nova versão do MW Play está disponível." },
-                                    color = MutedText,
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.sp,
-                                    maxLines = 8,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(
+                                text = "Uma nova versão do MW Play está disponível.",
+                                color = MutedText,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                            )
                         },
                         confirmButton = {
                             androidx.compose.material3.TextButton(
@@ -771,6 +762,7 @@ private fun BoardScreen(
     onShelfVisible: (Int) -> Unit,
     onSelectLibraryFilter: (com.stremio.core.models.LibraryWithFilters.LibraryRequest) -> Unit,
     onSelectDiscoverFilter: (com.stremio.core.types.addon.ResourceRequest) -> Unit,
+    onLoadMoreDiscover: () -> Unit = {},
     onUpdateProfileSettings: (com.stremio.core.types.profile.Profile.Settings) -> Unit,
     introSkipSettings: com.stremio.mobile.player.intro.IntroSkipSettings,
     onUpdateIntroSkipSettings: (com.stremio.mobile.player.intro.IntroSkipSettings) -> Unit,
@@ -1039,9 +1031,10 @@ private fun BoardScreen(
                             )
                         }
                     }
-                    if (state.discoverCatalog.isLoading) {
+                    // A next page loading keeps the titles already shown (spinner below them).
+                    if (state.discoverCatalog.isLoading && state.discoverCatalog.items.isEmpty()) {
                         item { LoadingRow() }
-                    } else if (state.discoverCatalog.error != null) {
+                    } else if (state.discoverCatalog.error != null && state.discoverCatalog.items.isEmpty()) {
                         item { EmptyState(state.discoverCatalog.error) }
                     } else {
                         val items = if (tvCategories?.sportsOpen == true) {
@@ -1058,10 +1051,17 @@ private fun BoardScreen(
                             item { EmptyState("Nenhum canal de esportes encontrado neste catálogo.") }
                         }
                         val chunks = items.chunked(gridColumns)
-                        chunks.forEach { rowItems ->
+                        chunks.forEachIndexed { rowIndex, rowItems ->
                             item(contentType = "poster-row") {
+                                // Reaching the last rows asks for more titles (all of the catalog, page by page).
+                                if (rowIndex >= chunks.size - 3) {
+                                    LaunchedEffect(state.discoverCatalog.seeAllRequest, items.size) { onLoadMoreDiscover() }
+                                }
                                 PosterGridRow(rowItems, gridColumns, onOpenDetails)
                             }
+                        }
+                        if (state.discoverCatalog.isLoading) {
+                            item { LoadingRow() }
                         }
                     }
                 }

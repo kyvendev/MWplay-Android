@@ -61,6 +61,7 @@ import com.stremio.mobile.data.model.parseSeedCount
 import com.stremio.mobile.data.model.parseSizeBytes
 import com.stremio.mobile.data.model.qualityScore
 import com.stremio.mobile.presentation.components.StreamBadges
+import com.stremio.mobile.presentation.components.sourceDisplayName
 import com.stremio.mobile.presentation.components.ThemedCard
 import com.stremio.mobile.presentation.components.ThemedChip
 import com.stremio.mobile.presentation.components.ThemedIconButton
@@ -252,7 +253,11 @@ fun StreamsSheet(
                         )
                     }
                 } else {
-                    val providers = remember(state.streams) { state.streams.map { it.addonTitle }.distinct() }
+                    // Sources are shown as "MW Server N" by their rank in the full list (best first),
+                    // so the number stays the same whatever the sort.
+                    val serverNames = remember(state.streams) {
+                        state.streams.mapIndexed { index, option -> option.key to sourceDisplayName(index) }.toMap()
+                    }
                     val visibleStreams = remember(state.streams, state.selectedProvider, state.sortCriterion, preferredQuality) {
                         state.streams
                             .filter { state.selectedProvider == null || it.addonTitle == state.selectedProvider }
@@ -266,18 +271,8 @@ fun StreamsSheet(
                             }
                     }
 
-                    if (providers.size > 1 || state.sortCriterion != StreamSortCriterion.DEFAULT) {
+                    if (state.sortCriterion != StreamSortCriterion.DEFAULT) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (providers.size > 1) {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    item {
-                                        FilterChip(label = "Todos", selected = state.selectedProvider == null, onClick = { onSelectProvider(null) })
-                                    }
-                                    items(providers) { provider ->
-                                        FilterChip(label = provider, selected = state.selectedProvider == provider, onClick = { onSelectProvider(provider) })
-                                    }
-                                }
-                            }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(StreamSortCriterion.entries.toList()) { criterion ->
                                     FilterChip(
@@ -300,6 +295,7 @@ fun StreamsSheet(
                         items(visibleStreams, key = { it.key }) { option ->
                             StreamRow(
                                 option = option,
+                                displayName = serverNames[option.key] ?: sourceDisplayName(0),
                                 enabled = !state.isResolving,
                                 onSelect = { onSelect(option) }
                             )
@@ -406,6 +402,7 @@ private fun EpisodeRow(
 @Composable
 private fun StreamRow(
     option: StreamOption,
+    displayName: String,
     enabled: Boolean,
     onSelect: () -> Unit,
 ) {
@@ -440,28 +437,8 @@ private fun StreamRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Addon Provider Badge
-                if (option.addonTitle.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = option.addonTitle,
-                            color = Color(0xFFD3C6FF),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                
                 Text(
-                    text = option.name,
+                    text = displayName,
                     color = Color.White,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -474,7 +451,7 @@ private fun StreamRow(
             StreamBadges(option, modifier = Modifier.padding(top = 5.dp))
 
             // Metadata Badges Row (Seeds, Size, Origin)
-            if (option.seeds != null || option.size != null || option.origin != null) {
+            if (option.seeds != null || option.size != null) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -518,39 +495,7 @@ private fun StreamRow(
                             )
                         }
                     }
-                    option.origin?.let { o ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Cloud,
-                                contentDescription = "Origem",
-                                tint = MutedText,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                text = o,
-                                color = MutedText,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
                 }
-            }
-            
-            // Clean Description Underneath
-            val cleanDesc = option.cleanDescription ?: option.description ?: option.addonTitle
-            if (cleanDesc.isNotBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = cleanDesc,
-                    color = MutedText,
-                    fontSize = 13.sp,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }

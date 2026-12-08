@@ -2,7 +2,8 @@ package com.stremio.mobile.presentation.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -17,6 +18,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.stremio.mobile.data.model.StreamInsights
 import com.stremio.mobile.data.model.StreamOption
+
+/**
+ * What a source is called on screen: "MW Server 1", "MW Server 2"… by its rank (best first).
+ * The addon's own name and the file name stay internal (ranking still reads them).
+ */
+fun sourceDisplayName(rankIndex: Int): String = "MW Server ${rankIndex + 1}"
 
 /** Labels shown on a source: resolution, Portuguese audio, multiaudio / multisubs, instant (cached). */
 fun streamBadges(insights: StreamInsights): List<Pair<String, Color>> = buildList {
@@ -37,11 +44,13 @@ fun streamBadges(insights: StreamInsights): List<Pair<String, Color>> = buildLis
     if (insights.debridUncached) add("Não disponível agora" to Color(0xFF5A2B2B))
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StreamBadges(option: StreamOption, modifier: Modifier = Modifier) {
     val badges = remember(option.key) { streamBadges(StreamInsights.of(option)) }
     if (badges.isEmpty()) return
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Wraps to a second line on narrow screens instead of cutting the last label.
+    FlowRow(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         badges.forEach { (label, color) ->
             Text(
                 text = label,

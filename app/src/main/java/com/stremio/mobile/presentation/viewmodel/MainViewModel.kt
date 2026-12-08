@@ -1093,6 +1093,16 @@ class MainViewModel(
         }
     }
 
+    /** Infinite scroll: the end of the Discover grid asks for the catalog's next page, if it has one. */
+    fun loadMoreDiscover() {
+        val discover = discoverCatalogWithFilters.value ?: return
+        val current = discoverCatalogRequest.value ?: return
+        if (discover.selected?.request != current || discover.selectable.nextPage == null) return
+        val loading = discover.catalog.pages.any { it.content is com.stremio.core.models.LoadablePage.Content.Loading || it.content == null }
+        if (loading) return
+        catalogRepository.loadNextDiscoverPage()
+    }
+
     fun openDiscoverCatalog(request: com.stremio.core.types.addon.ResourceRequest, title: String) {
         isDiscoverSeeAll.value = true
         discoverCatalogRequest.value = request
@@ -2596,7 +2606,7 @@ class MainViewModel(
             selectedSection.value == MainSection.Tv -> tvTabRequest = request
             selectedSection.value == MainSection.Discover && !isDiscoverSeeAll.value -> discoverTabRequest = request
         }
-        discoverCatalog.value = discoverCatalog.value.copy(isLoading = true, seeAllRequest = request)
+        discoverCatalog.value = discoverCatalog.value.copy(items = emptyList(), isLoading = true, seeAllRequest = request)
         viewModelScope.launch {
             try {
                 catalogRepository.loadDiscover(request)
