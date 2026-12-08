@@ -8,6 +8,8 @@ import { getPlaybackRequest, setPlaybackRequest, type PlaybackCandidate, type Pl
 import { addonRank, DEFAULT_FAILOVER_CONFIG, PlaybackStartDetector, SourceFailoverSession } from '../src/shared/sourceFailover';
 import { createFakeCore } from './fakeCore';
 import { ctxFixture } from './fixtures/coreStates';
+import { fakeFileHost, matroska } from './mkv';
+import { resetProbeCache } from '../src/shared/mediaProbe';
 
 const engines: { load: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }[] = [];
 
@@ -163,10 +165,13 @@ describe('player with automatic source switch', () => {
     HTMLMediaElement.prototype.play = vi.fn(() => Promise.resolve());
     HTMLMediaElement.prototype.pause = vi.fn();
     window.location.hash = '#/player';
+    vi.stubGlobal('fetch', fakeFileHost({}));
+    resetProbeCache();
   });
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it('switches to the next addon after 30 s without playback, with one engine at a time', async () => {
@@ -274,21 +279,33 @@ describe('player with automatic source switch', () => {
     expect(document.querySelector('.player__notice')?.textContent).toBe('MW Server 1 não iniciou em 30 s. Tentando MW Server 2…');
   });
 
-  it('Áudio without browser tracks switches to a dubbed source', async () => {
-    const dubbed = { ...second, stream: { url: second.stream.url, description: 'Filme.2023.DUBLADO.1080p' } };
-    setPlaybackRequest({ ...base, alternatives: [first, dubbed, third] });
+  it('Áudio reads the file: a Multiaudio file playing English moves to a file whose first track is Portuguese', async () => {
+    // first: Multiaudio with English first (plays English); second: Multiaudio but Portuguese
+    // only as 2nd track (still English here); third: Portuguese first.
+    vi.stubGlobal(
+      'fetch',
+      fakeFileHost({
+        [first.stream.url!]: matroska([{ codec: 'A_AAC', language: 'eng' }, { codec: 'A_AAC', language: 'por' }]),
+        [second.stream.url!]: matroska([{ codec: 'A_EAC3', language: 'eng' }, { codec: 'A_AAC', language: 'por' }]),
+        [third.stream.url!]: matroska([{ codec: 'A_AAC', language: 'por', name: 'Português' }, { codec: 'A_AAC', language: 'eng' }]),
+      }),
+    );
+    const multi = (item: PlaybackCandidate) => ({ ...item, stream: { url: item.stream.url, description: 'Serie.S01E01.1080p.MULTI.DUAL 🇧🇷 🇺🇸' } });
+    setPlaybackRequest({ ...base, alternatives: [multi(first), multi(second), multi(third)] });
     const fake = createFakeCore({ ctx: ctxFixture(true), player: playerFor(first) });
     render(
       <CoreProvider core={fake.core}>
         <PlayerPage />
       </CoreProvider>,
     );
-    await act(async () => {});
+    // The file headers are read in the background.
+    for (let i = 0; i < 10; i++) await act(async () => {});
     fireEvent.click(screen.getByRole('button', { name: 'Áudio' }));
+    expect(screen.getByText((text) => text.toLowerCase() === 'áudio deste arquivo: inglês (é o que toca), português.')).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Idioma original' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.click(screen.getByRole('radio', { name: 'Português (dublado)' }));
-    await act(async () => {});
-    expect(loads(fake)).toEqual([first.stream.url, dubbed.stream.url]);
+    for (let i = 0; i < 5; i++) await act(async () => {});
+    expect(loads(fake)).toEqual([first.stream.url, third.stream.url]);
   });
 
   it('closing the player cancels the switch', async () => {

@@ -226,6 +226,7 @@ export function AudioPanel({
   languages = [],
   currentLanguage = null,
   onLanguage = () => undefined,
+  fileTracks = null,
 }: {
   tracks: TrackOption[];
   onSelect: (track: TrackOption) => void;
@@ -233,15 +234,18 @@ export function AudioPanel({
   languages?: AudioLanguageChoice[];
   currentLanguage?: string | null;
   onLanguage?: (id: string) => void;
+  /** "Áudio deste arquivo: Inglês (é o que toca), Português." when the header was read. */
+  fileTracks?: string | null;
 }) {
   if (tracks.length === 0) {
     const usable = languages.filter((language) => language.available || language.id === currentLanguage);
     return (
       <Modal title="Áudio" onClose={onClose}>
+        {fileTracks && <p className="settings__hint">{fileTracks}</p>}
         <p className="settings__hint">
           {usable.length > 1
-            ? 'O navegador não troca a faixa de áudio dentro deste arquivo. O MW Play troca para uma fonte com o idioma escolhido e continua de onde parou.'
-            : 'O navegador não troca a faixa de áudio dentro deste arquivo, e as outras fontes deste título têm o mesmo idioma.'}
+            ? 'O navegador só toca a primeira faixa de áudio do arquivo. O MW Play procura uma fonte em que o idioma escolhido seja essa faixa e continua de onde parou.'
+            : 'O navegador só toca a primeira faixa de áudio do arquivo, e não há outra fonte deste título.'}
         </p>
         <OptionList options={usable.map((language) => ({ value: language.id, label: language.label }))} selected={currentLanguage ?? ''} onSelect={onLanguage} />
       </Modal>

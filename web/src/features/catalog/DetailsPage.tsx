@@ -13,7 +13,8 @@ import { genreName } from '../../shared/contentLabels';
 import { loadSimilar } from '../../shared/similarTitles';
 import { parseRuntimeMinutes, streamInsights } from '../../shared/streamRanking';
 import { pickRemembered, recallStream, rememberStream, selectionOf } from '../../shared/streamMemory';
-import { candidatesFrom, playableInBrowser, rankCandidates, setPlaybackRequest, type PlaybackCandidate } from '../player/playbackRequest';
+import { browserCapabilities, candidatesFrom, playableInBrowser, rankCandidates, setPlaybackRequest, type PlaybackCandidate } from '../player/playbackRequest';
+import { probeAndOrder } from '../../shared/mediaProbe';
 
 interface Props {
   type: string;
@@ -104,6 +105,9 @@ export function DetailsPage({ type, id, videoId, resume = false, autoplay = fals
   // Automatic best source: plays at once when a Torrentio source is instant (cached), otherwise
   // when every addon answered or after AUTOPLAY_WAIT_MS with what was found.
   const [, setTick] = useState(0);
+  const autoRef = useRef(auto);
+  autoRef.current = auto;
+  const probing = useRef<typeof auto>(null);
   useEffect(() => {
     if (!auto) return;
     const timer = window.setTimeout(() => setTick((value) => value + 1), AUTOPLAY_WAIT_MS + 50);
@@ -119,8 +123,16 @@ export function DetailsPage({ type, id, videoId, resume = false, autoplay = fals
     const best = playable[0];
     const instant = best !== undefined && best.addon.toLowerCase().includes('torrentio') && streamInsights(best.stream).debridCached;
     if (best && (instant || settled || waited)) {
-      setAuto(null);
-      playCandidate(best);
+      // Before playing, the best few files' headers say which one really plays Portuguese with
+      // sound in this browser (the first audio track is the only one a browser plays).
+      if (probing.current === auto) return;
+      probing.current = auto;
+      const token = auto;
+      probeAndOrder(playable, browserCapabilities()).then((ordered) => {
+        if (autoRef.current !== token) return; // cancelled meanwhile
+        setAuto(null);
+        playCandidate(ordered[0] ?? best);
+      });
       return;
     }
     if (settled) {
