@@ -26,6 +26,16 @@ describe('best source', () => {
     expect(ranked).toEqual([dubbed, english, other, blocked]);
   });
 
+  it('Dolby/DTS-only audio (silent in Chrome) goes below sources with AAC or unknown audio', () => {
+    const dolby = item('Torrentio', { url: 'https://t.example/ddp.mkv', name: 'Torrentio 1080p', description: 'Serie.S01E01.1080p.WEB-DL.DDP5.1.H264\n👤 900' });
+    const dts = item('Torrentio', { url: 'https://t.example/dts.mkv', name: 'Torrentio 1080p', description: 'Serie.S01E01.1080p.BluRay.DTS-HD.MA\n👤 800' });
+    const aac = item('Torrentio', { url: 'https://t.example/aac.mp4', name: 'Torrentio 720p', description: 'Serie.S01E01.720p.WEB.AAC2.0\n👤 3' });
+    expect(streamInsights(dolby.stream).audioCodecs).toContain('eac3');
+    expect(rankStreams([dolby, dts, aac], DEFAULT_CAPABILITIES)[0]).toBe(aac);
+    // Edge with Dolby support plays DDP: then the better release wins again.
+    expect(rankStreams([dolby, aac], { ...DEFAULT_CAPABILITIES, eac3: true, ac3: true })[0]).toBe(dolby);
+  });
+
   it('sources are named by rank, never by addon', () => {
     expect([0, 1, 9].map(serverName)).toEqual(['MW Server 1', 'MW Server 2', 'MW Server 10']);
   });

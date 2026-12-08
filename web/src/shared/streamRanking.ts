@@ -34,6 +34,24 @@ export interface StreamInsights {
   seeds: number | null;
   /** Release group / tracker line ("⚙️ ThePirateBay"), internal only. */
   origin: string | null;
+  /** Audio codecs the text names: aac, opus, flac, mp3, ac3, eac3, dts, truehd. */
+  audioCodecs: AudioCodec[];
+}
+
+export type AudioCodec = 'aac' | 'opus' | 'flac' | 'mp3' | 'ac3' | 'eac3' | 'dts' | 'truehd';
+
+/** Audio codecs named in a release text ("DDP5.1", "E-AC-3", "DTS-HD MA", "AAC2.0"…). */
+export function audioCodecsOf(upper: string): AudioCodec[] {
+  const codecs: AudioCodec[] = [];
+  if (/E-?AC-?3|\bDDP|\bDD\+|DOLBY DIGITAL PLUS/.test(upper)) codecs.push('eac3');
+  if (/\bAC-?3\b|\bDD[-_ .]?[257][-_ .]?[01]\b|\bDD\b|DOLBY DIGITAL(?! PLUS)/.test(upper)) codecs.push('ac3');
+  if (/\bDTS/.test(upper)) codecs.push('dts');
+  if (/TRUE-?HD/.test(upper)) codecs.push('truehd');
+  if (/\bAAC/.test(upper)) codecs.push('aac');
+  if (/\bOPUS\b/.test(upper)) codecs.push('opus');
+  if (/\bFLAC/.test(upper)) codecs.push('flac');
+  if (/\bMP3\b/.test(upper)) codecs.push('mp3');
+  return codecs;
 }
 
 export const hasBrazilianAudio = (insights: StreamInsights) => insights.audioLanguages.includes(PT_BR);
@@ -123,6 +141,7 @@ export function streamInsights(stream: Stream): StreamInsights {
     sizeBytes: stream.behaviorHints?.videoSize && stream.behaviorHints.videoSize > 0 ? stream.behaviorHints.videoSize : parsed.sizeBytes,
     seeds: parsed.seeds,
     origin,
+    audioCodecs: audioCodecsOf(upper),
   };
 }
 
@@ -138,9 +157,24 @@ export interface PlaybackCapabilities {
   /** Rough downstream bandwidth in kbps, 0 when unknown. */
   downstreamKbps: number;
   metered: boolean;
+  /** Dolby / DTS audio: Chrome never decodes them, Edge and Safari sometimes do. */
+  ac3: boolean;
+  eac3: boolean;
+  dts: boolean;
 }
 
-export const DEFAULT_CAPABILITIES: PlaybackCapabilities = { maxUsefulResolution: 1080, hevc: false, av1: false, dolbyVision: false, downstreamKbps: 0, metered: false };
+export const DEFAULT_CAPABILITIES: PlaybackCapabilities = { maxUsefulResolution: 1080, hevc: false, av1: false, dolbyVision: false, downstreamKbps: 0, metered: false, ac3: false, eac3: false, dts: false };
+
+/**
+ * The browser would play the picture in silence: every audio codec the release names is one it
+ * cannot decode (a release also naming AAC/Opus is fine). Unknown audio is assumed to play.
+ */
+export function lacksBrowserAudio(insights: StreamInsights, capabilities: PlaybackCapabilities): boolean {
+  const codecs = insights.audioCodecs;
+  if (codecs.length === 0) return false;
+  const playable = (codec: AudioCodec) => (codec === 'ac3' ? capabilities.ac3 : codec === 'eac3' ? capabilities.eac3 : codec === 'dts' ? capabilities.dts : codec !== 'truehd');
+  return !codecs.some(playable);
+}
 
 function supports(type: string): boolean {
   try {
@@ -165,6 +199,9 @@ export function detectCapabilities(): PlaybackCapabilities {
       dolbyVision: supports('video/mp4; codecs="dvh1.05.06"'),
       downstreamKbps: connection?.downlink ? Math.round(connection.downlink * 1000) : 0,
       metered: Boolean(connection?.saveData) || connection?.type === 'cellular',
+      ac3: supports('audio/mp4; codecs="ac-3"'),
+      eac3: supports('audio/mp4; codecs="ec-3"'),
+      dts: supports('audio/mp4; codecs="dtsc"'),
     };
   } catch {
     return DEFAULT_CAPABILITIES;
@@ -218,6 +255,8 @@ export function scoreStream(stream: Stream, insights: StreamInsights, capabiliti
   const ceiling = capabilities.hevc || capabilities.av1 ? capabilities.maxUsefulResolution : Math.min(capabilities.maxUsefulResolution, 1080);
   const incompatible = (insights.av1 && !capabilities.av1) || (insights.hevc && !capabilities.hevc) || (insights.dolbyVisionOnly && !capabilities.dolbyVision);
   if (incompatible) score -= 50_000;
+  // Picture without sound is worse than any other playable source.
+  if (lacksBrowserAudio(insights, capabilities)) score -= 150_000;
 
   // 3. Portuguese audio first; Portuguese subtitles help when there is no dub.
   if (hasBrazilianAudio(insights)) score += 30_000;

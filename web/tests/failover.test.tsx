@@ -215,6 +215,36 @@ describe('player with automatic source switch', () => {
     expect(document.querySelector('.player__notice')).toBeNull();
   });
 
+  const playFor = (element: HTMLVideoElement, positions: number[], audioBytes: number) => {
+    let current = 0;
+    Object.defineProperty(element, 'duration', { value: 5_400, configurable: true });
+    Object.defineProperty(element, 'currentTime', { get: () => current, configurable: true });
+    Object.defineProperty(element, 'webkitAudioDecodedByteCount', { value: audioBytes, configurable: true });
+    fireEvent(element, new Event('play'));
+    fireEvent(element, new Event('playing'));
+    for (const position of positions) {
+      current = position;
+      fireEvent(element, new Event('timeupdate'));
+    }
+  };
+
+  it('a source playing without sound moves to the next one at the same position', async () => {
+    const { fake, view } = mount(playerFor(first));
+    await act(async () => {});
+    playFor(view.container.querySelector('video')!, [0.5, 1.5, 3, 5, 6], 0);
+    await act(async () => {});
+    expect(loads(fake)).toEqual([first.stream.url, second.stream.url]);
+    expect(document.querySelector('.player__notice')?.textContent).toBe('MW Server 1 está sem som neste navegador. Trocando para MW Server 2…');
+  });
+
+  it('a source with sound is never switched for silence', async () => {
+    const { fake, view } = mount(playerFor(first));
+    await act(async () => {});
+    playFor(view.container.querySelector('video')!, [0.5, 1.5, 3, 5, 6, 9], 4_096);
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(loads(fake)).toEqual([first.stream.url]);
+  });
+
   it('Continuar assistindo: finds FrostStream in the core even if it answered after the click, without restarting the clock', async () => {
     const streamPath = first.streamRequest!.path;
     const metaDetails = (groups: { name: string; url: string }[]) => ({

@@ -9,7 +9,7 @@ import type { Player, Stream, StreamState, Subtitles } from '../../services/stre
 import { PROGRESS_REPORT_INTERVAL_MS } from '../../shared/config';
 import { browserCapabilities, candidateName, candidatesFrom, getPlaybackRequest, setPlaybackRequest, type PlaybackCandidate, type PlaybackRequest } from './playbackRequest';
 import { DEFAULT_FAILOVER_CONFIG, FAILOVER_MESSAGES, PlaybackStartDetector, RANKED_MAX_ATTEMPTS, SourceFailoverSession } from '../../shared/sourceFailover';
-import { hasPortugueseAudio, PT_BR, rankStreams, serverName, streamInsights } from '../../shared/streamRanking';
+import { hasPortugueseAudio, lacksBrowserAudio, PT_BR, rankStreams, serverName, streamInsights } from '../../shared/streamRanking';
 import { findNext, focusElement, type Direction } from '../tv/spatialNav';
 import { requestSourceList } from '../catalog/DetailsPage';
 import { AudioPanel, CastPanel, FailoverPanel, MirrorPanel, SkipIntroButton, SourcesPanel, SubtitleOverlay, SubtitlesPanel } from './PlayerPanels';
@@ -154,10 +154,33 @@ function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
     window.clearTimeout(timer.current);
     log();
     setAllFailed(false);
-    showNotice(current.attempts.length > 1 ? FAILOVER_MESSAGES.switched(nameOf(current.current!)) : null);
+    // A first start keeps any notice on screen (e.g. the switch away from a silent source).
+    if (current.attempts.length > 1) showNotice(FAILOVER_MESSAGES.switched(nameOf(current.current!)));
   }, [nameOf, showNotice]);
 
   const onFailed = useCallback((reason: string) => fail('failed', reason), [fail]);
+
+  // A source whose audio the browser cannot decode (Dolby, DTS…) plays in silence: move on to
+  // the best source not known to be silent, at the same position.
+  const silent = useRef(new Set<string>());
+  const pickRef = useRef<(candidate: PlaybackCandidate) => void>(() => undefined);
+  const onSilent = useCallback(
+    (positionMs: number) => {
+      const current = attempt.request.candidate;
+      if (current) silent.current.add(current.key);
+      const candidates = rankSources().filter((item) => item.playable && !silent.current.has(item.key));
+      const next = candidates.find((item) => !lacksBrowserAudio(streamInsights(item.stream), browserCapabilities())) ?? candidates[0];
+      const name = current ? nameOf(current) : 'Esta fonte';
+      if (!next || silent.current.size > RANKED_MAX_ATTEMPTS) {
+        showNotice(SILENT_MESSAGES.none(name));
+        return;
+      }
+      switchPositionMs = positionMs > 0 ? positionMs : null;
+      pickRef.current(next);
+      showNotice(SILENT_MESSAGES.switching(name, nameOf(next)));
+    },
+    [attempt.request.candidate, nameOf, rankSources, showNotice],
+  );
 
   const retry = () => {
     setAllFailed(false);
@@ -185,6 +208,8 @@ function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
     setAttempt((value) => ({ request, index: value.index + 1 }));
   };
 
+  pickRef.current = pickSource;
+
   return (
     <>
       <PlayerView
@@ -192,6 +217,7 @@ function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
         request={attempt.request}
         onStarted={onStarted}
         onFailed={onFailed}
+        onSilent={onSilent}
         sources={sources}
         currentSourceKey={attempt.request.candidate?.key ?? null}
         onPickSource={pickSource}
@@ -205,6 +231,14 @@ function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
     </>
   );
 }
+
+/** Seconds of playback with no decoded audio before a source counts as silent. */
+const SILENT_AFTER_S = 4;
+
+const SILENT_MESSAGES = {
+  switching: (from: string, to: string) => `${from} está sem som neste navegador. Trocando para ${to}…`,
+  none: (from: string) => `${from} está sem som neste navegador e não há outra fonte com áudio compatível. No app MW Play o som funciona.`,
+};
 
 /** Where the next source starts after an audio language switch (ms); null: from the library. */
 let switchPositionMs: number | null = null;
@@ -238,6 +272,7 @@ function PlayerView({
   request,
   onStarted,
   onFailed,
+  onSilent = () => undefined,
   sources = [],
   currentSourceKey = null,
   onPickSource = () => undefined,
@@ -245,6 +280,8 @@ function PlayerView({
   request: PlaybackRequest;
   onStarted: () => void;
   onFailed: (reason: string) => void;
+  /** The picture plays but the browser decodes no sound; with where it is (ms). */
+  onSilent?: (positionMs: number) => void;
   /** Every playable source, best first ("MW Server N"), for the "Fontes" panel. */
   sources?: PlaybackCandidate[];
   currentSourceKey?: string | null;
@@ -883,6 +920,23 @@ function PlayerView({
   useEffect(() => {
     if (startDetector.current.onUpdate(!paused, buffering, time * 1000, errorMessage !== null)) onStarted();
   }, [time, paused, buffering, errorMessage, onStarted]);
+  // Chrome/Edge play a file whose audio codec they lack (AC3, E-AC3, DTS, TrueHD) without sound
+  // and without an error: no audio bytes decoded after a few seconds of playback says so.
+  const silentWatch = useRef<{ from: number | null; reported: boolean }>({ from: null, reported: false });
+  useEffect(() => {
+    const element = video.current as (HTMLVideoElement & { webkitAudioDecodedByteCount?: number; mozHasAudio?: boolean }) | null;
+    const watch = silentWatch.current;
+    if (!element || !started || paused || buffering || watch.reported) return;
+    if (watch.from === null) {
+      watch.from = time;
+      return;
+    }
+    if (time - watch.from < SILENT_AFTER_S) return;
+    const noAudio = typeof element.webkitAudioDecodedByteCount === 'number' ? element.webkitAudioDecodedByteCount === 0 : element.mozHasAudio === false;
+    watch.reported = true;
+    if (noAudio) onSilent(time * 1000);
+  }, [time, started, paused, buffering, onSilent]);
+
   useEffect(() => {
     if (errorMessage) onFailed(errorMessage);
     // Reported once per message; the parent ignores reports after the attempt ended.
