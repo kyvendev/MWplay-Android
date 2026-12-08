@@ -283,6 +283,14 @@ class StremioCore(context: Context) {
         dispatchLoad(ActionLoad.Args.CatalogWithFilters(selected), Field.DISCOVER)
     }
 
+    /** Asks the selected Discover catalog for its next page (the addon's "skip"). */
+    fun loadNextDiscoverPage() {
+        val action = com.stremio.core.runtime.msg.ActionCatalogWithFilters(
+            com.stremio.core.runtime.msg.ActionCatalogWithFilters.Args.LoadNextPage(pbandk.wkt.Empty()),
+        )
+        dispatch(Action(Action.Type.CatalogWithFilters(action)), Field.DISCOVER)
+    }
+
     // endregion
 
     // region search -----------------------------------------------------------------------------

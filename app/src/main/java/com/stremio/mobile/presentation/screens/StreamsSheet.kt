@@ -58,6 +58,7 @@ import com.stremio.mobile.data.model.parseSeedCount
 import com.stremio.mobile.data.model.parseSizeBytes
 import com.stremio.mobile.data.model.qualityScore
 import com.stremio.mobile.presentation.components.StreamBadges
+import com.stremio.mobile.presentation.components.sourceDisplayName
 import com.stremio.mobile.presentation.components.ThemedCard
 import com.stremio.mobile.presentation.components.ThemedChip
 import com.stremio.mobile.presentation.components.ThemedIconButton
@@ -169,7 +170,11 @@ fun StreamsSheet(
                 if (state.isLoading) {
                     LoadingStreams("Buscando fontes…")
                 } else {
-                    val providers = remember(state.streams) { state.streams.map { it.addonTitle }.distinct() }
+                    // Sources are shown as "MW Server N" by their rank in the full list (best first),
+                    // so the number stays the same whatever the sort.
+                    val serverNames = remember(state.streams) {
+                        state.streams.mapIndexed { index, option -> option.key to sourceDisplayName(index) }.toMap()
+                    }
                     val visibleStreams = remember(state.streams, state.selectedProvider, state.sortCriterion, preferredQuality) {
                         state.streams.filter { state.selectedProvider == null || it.addonTitle == state.selectedProvider }.let { filtered ->
                             when (state.sortCriterion) {
@@ -183,12 +188,6 @@ fun StreamsSheet(
 
                     if (state.streams.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (providers.size > 1) {
-                                LazyRow(modifier = Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    item(key = "all-providers") { FilterChip("Todos", state.selectedProvider == null) { onSelectProvider(null) } }
-                                    items(providers, key = { "provider:$it" }) { provider -> FilterChip(provider, state.selectedProvider == provider) { onSelectProvider(provider) } }
-                                }
-                            }
                             LazyRow(modifier = Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(StreamSortCriterion.entries.toList(), key = { it.name }) { criterion ->
                                     FilterChip("Ordenar: ${criterion.label}", state.sortCriterion == criterion) { onSelectSortCriterion(criterion) }
@@ -208,6 +207,7 @@ fun StreamsSheet(
                         items(visibleStreams, key = { it.key }) { option ->
                             StreamRow(
                                 option = option,
+                                displayName = serverNames[option.key] ?: sourceDisplayName(0),
                                 enabled = !state.isResolving,
                                 onSelect = { onSelect(option) },
                                 modifier = if (option == visibleStreams.firstOrNull()) Modifier.focusRequester(firstContentFocus) else Modifier,
@@ -254,19 +254,16 @@ private fun EpisodeRow(episode: EpisodeOption, onClick: () -> Unit, modifier: Mo
 }
 
 @Composable
-private fun StreamRow(option: StreamOption, enabled: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier) {
+private fun StreamRow(option: StreamOption, displayName: String, enabled: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier) {
     ThemedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
         Row(modifier.fillMaxWidth().tvFocusTarget(cornerRadius = 16.dp, focusedScale = 1.025f).clickable(enabled = enabled, onClick = onSelect).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(40.dp).clip(CircleShape).background(AccentPurple), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp)) }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (option.addonTitle.isNotBlank()) Box(Modifier.clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = .10f)).border(1.dp, Color.White.copy(alpha = .18f), RoundedCornerShape(4.dp)).padding(horizontal = 7.dp, vertical = 3.dp)) { Text(option.addonTitle, color = Color(0xFFD3C6FF), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
-                    Text(option.name, color = Color.White, fontSize = TvTextBodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Text(displayName, color = Color.White, fontSize = TvTextBodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 }
                 StreamBadges(option, modifier = Modifier.padding(top = 5.dp))
-                val cleanDesc = option.cleanDescription ?: option.description ?: option.addonTitle
-                if (cleanDesc.isNotBlank()) { Spacer(Modifier.height(4.dp)); Text(cleanDesc, color = MutedText, fontSize = TvTextLabel, lineHeight = 18.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
             }
         }
     }
