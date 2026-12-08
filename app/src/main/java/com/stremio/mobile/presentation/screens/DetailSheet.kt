@@ -88,6 +88,7 @@ fun DetailSheet(
     onToggleLibrary: () -> Unit,
     onOpenStreams: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSimilar: (com.stremio.mobile.data.model.CatalogItem) -> Unit = {},
 ) {
     val configuration = LocalConfiguration.current
     val maxSheetHeight = (configuration.screenHeightDp.dp * 0.82f).coerceAtMost(720.dp)
@@ -236,6 +237,7 @@ fun DetailSheet(
                         fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
+            SimilarTitlesRow(items = details.similar, onOpen = onOpenSimilar, posterWidth = 104.dp, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }
@@ -318,6 +320,34 @@ private fun DetailLiquidActionButton(
             Spacer(modifier = Modifier.width(8.dp))
             Text(text = label, color = contentColor, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** "Semelhantes": other titles like this one, to keep browsing from the detail page. */
+@Composable
+private fun SimilarTitlesRow(
+    items: List<com.stremio.mobile.data.model.CatalogItem>,
+    onOpen: (com.stremio.mobile.data.model.CatalogItem) -> Unit,
+    posterWidth: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+) {
+    if (items.isEmpty()) return
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Semelhantes", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        androidx.compose.foundation.lazy.LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 6.dp, horizontal = 2.dp),
+        ) {
+            items(items.size, key = { items[it].type + ":" + items[it].id }) { index ->
+                val item = items[index]
+                com.stremio.mobile.presentation.components.PosterTile(
+                    item = item,
+                    mode = if (item.type == "series") com.stremio.mobile.presentation.components.ShelfMode.Series else com.stremio.mobile.presentation.components.ShelfMode.Movie,
+                    onClick = { onOpen(item) },
+                    modifier = Modifier.width(posterWidth),
+                )
+            }
         }
     }
 }

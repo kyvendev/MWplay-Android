@@ -26,6 +26,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -88,6 +90,7 @@ import com.stremio.mobile.player.intro.IntroSkipSettings
 import com.stremio.mobile.player.SeriesTrackPreference
 import com.stremio.mobile.player.SubtitleDefault
 import com.stremio.mobile.player.TrackDefaults
+import com.stremio.mobile.player.PortugueseTracks
 import com.stremio.mobile.player.intro.IntroSkipTracker
 import com.stremio.mobile.player.intro.SegmentKind
 import com.stremio.mobile.player.intro.PlaybackIntro
@@ -152,6 +155,10 @@ fun PlayerScreen(
     showNoSeedsBanner: Boolean = false,
     noSeedsReason: String? = null,
     onPlayNextBestStream: () -> Unit = {},
+    /** Every source found, best first; one can be picked in the player ("Fontes"). */
+    sources: List<com.stremio.mobile.data.model.StreamOption> = emptyList(),
+    currentSourceKey: String? = null,
+    onSelectSource: (com.stremio.mobile.data.model.StreamOption) -> Unit = {},
     globalUiStyle: String = "classic",
     glassEffectsMode: String = "balanced",
     globalGlassAlpha: Float = LIQUID_GLASS_RECOMMENDED_GLOBAL_ALPHA,
@@ -297,6 +304,7 @@ fun PlayerScreen(
     // Dialogs / Track selectors
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
+    var showSourcesDialog by remember { mutableStateOf(false) }
     var audioDefaultApplied by remember(activeUri, player) { mutableStateOf(false) }
     var subtitleDefaultApplied by remember(activeUri, player) { mutableStateOf(false) }
 
@@ -382,6 +390,7 @@ fun PlayerScreen(
         gestureState.reset()
         showAudioDialog = false
         showSubtitleDialog = false
+        showSourcesDialog = false
         showStatsPanel = false
         torrentStats = null
     }
@@ -429,9 +438,17 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(player, activeUri, runtimeState.subtitleTracks, profileSettings?.subtitlesLanguage, profileSettings?.subtitlesAutoSelect) {
+    LaunchedEffect(player, activeUri, runtimeState.subtitleTracks, runtimeState.audioTracks.isEmpty(), profileSettings?.subtitlesLanguage, profileSettings?.subtitlesAutoSelect) {
         if (player == null || subtitleDefaultApplied) return@LaunchedEffect
+        // The subtitle depends on the audio (Portuguese dub -> no subtitles): wait for the audio tracks.
+        if (runtimeState.audioTracks.isEmpty()) return@LaunchedEffect
         val savedTrack = getPlayerStreamState()?.subtitleTrack
+        val audioTrack = TrackDefaults.audio(
+            tracks = runtimeState.audioTracks,
+            savedTrackId = getPlayerStreamState()?.audioTrack?.id,
+            series = seriesTrackPreference,
+            profileLanguage = profileSettings?.audioLanguage,
+        ) ?: runtimeState.audioTracks.firstOrNull { it.selected }
         when (val choice = TrackDefaults.subtitle(
             tracks = runtimeState.subtitleTracks,
             savedId = savedTrack?.id,
@@ -441,6 +458,7 @@ fun PlayerScreen(
             settingsLanguage = profileSettings?.subtitlesLanguage,
             autoSelect = profileSettings?.subtitlesAutoSelect ?: true,
             originPriority = ::subtitleOriginPriority,
+            audioPortuguese = audioTrack?.let(PortugueseTracks::isPortuguese) ?: false,
         )) {
             SubtitleDefault.Off -> {
                 player.disableSubtitles()
@@ -613,6 +631,25 @@ fun PlayerScreen(
         // A ready-but-paused stream must not stay hidden behind the loading layer.
         if (runtimeState.isPlaying || firstFrameReady) hasStartedPlayback = true
     }
+    // Says once per stream when there is no Portuguese dub (and whether a Portuguese subtitle took its place).
+    var portugueseNotice by remember(activeUri) { mutableStateOf<String?>(null) }
+    val latestRuntime by rememberUpdatedState(runtimeState)
+    LaunchedEffect(activeUri, hasStartedPlayback) {
+        if (!hasStartedPlayback) return@LaunchedEffect
+        delay(12_000) // addon subtitles arrive a little after the video starts
+        val current = latestRuntime
+        if (current.audioTracks.isEmpty()) return@LaunchedEffect
+        val audioPortuguese = current.audioTracks.firstOrNull { it.selected }?.let(PortugueseTracks::isPortuguese) == true
+        if (audioPortuguese) return@LaunchedEffect
+        val subtitlePortuguese = current.subtitleTracks.any { it.selected && PortugueseTracks.isPortuguese(it) }
+        portugueseNotice = when {
+            subtitlePortuguese -> "Sem áudio em português: legenda em português ativada"
+            current.subtitleTracks.any(PortugueseTracks::isPortuguese) -> "Sem áudio em português nesta fonte"
+            else -> "Sem áudio e sem legenda em português nesta fonte"
+        }
+        delay(6_000)
+        portugueseNotice = null
+    }
     val showLoadingOverlay = loadingInfo != null && !hasStartedPlayback && !showFatalPlaybackError && !isCasting
 
     // Picture-in-Picture: the same activity and engine shrink into a window, so nothing reloads and
@@ -632,6 +669,7 @@ fun PlayerScreen(
         if (isInPip) {
             showAudioDialog = false
             showSubtitleDialog = false
+            showSourcesDialog = false
             showCastDialog = false
             showStatsPanel = false
         }
@@ -677,6 +715,7 @@ fun PlayerScreen(
         isStatsVisible = showStatsPanel,
         canSelectSubtitles = runtimeState.subtitleTracks.isNotEmpty(),
         canSelectAudio = runtimeState.audioTracks.isNotEmpty(),
+        canSelectSource = sources.size > 1,
         isMuted = isMuted,
         volumeFraction = volumeFraction,
     )
@@ -745,6 +784,10 @@ fun PlayerScreen(
         onShowCast = {
             castController.clearError()
             showCastDialog = true
+            resetActivityTimer()
+        },
+        onShowSources = {
+            showSourcesDialog = true
             resetActivityTimer()
         },
         onEnterPip = if (activity?.supportsPlayerPip() == true) {
@@ -1041,6 +1084,23 @@ fun PlayerScreen(
             )
         }
 
+        if (!isInPip) portugueseNotice?.let { notice ->
+            Text(
+                text = notice,
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 28.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xE6141422))
+                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+
         // No Seeds / Too Slow Banner ΓÇö independent of showControls, opposite corner from the next-episode popup
         if (showNoSeedsBanner && !isInPip) {
             Box(
@@ -1146,6 +1206,19 @@ fun PlayerScreen(
                 }
             },
             onDismiss = { showCastDialog = false },
+        )
+    }
+
+    // Sources ("Fontes"): every source found, best first; picking one switches to it.
+    if (showSourcesDialog) {
+        SourcesDialog(
+            sources = sources,
+            currentKey = currentSourceKey,
+            onSelect = { option ->
+                showSourcesDialog = false
+                if (option.key != currentSourceKey) onSelectSource(option)
+            },
+            onDismiss = { showSourcesDialog = false },
         )
     }
 
@@ -1306,6 +1379,75 @@ fun NextEpisodePopup(
                 .size(36.dp),
             selected = true,
         )
+    }
+}
+
+@Composable
+fun SourcesDialog(
+    sources: List<com.stremio.mobile.data.model.StreamOption>,
+    currentKey: String?,
+    onSelect: (com.stremio.mobile.data.model.StreamOption) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val surfaceColor = themedSurfaceColor()
+    val initialIndex = sources.indexOfFirst { it.key == currentKey }.coerceAtLeast(0)
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+    Dialog(onDismissRequest = onDismiss) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .heightIn(max = 520.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(surfaceColor)
+                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
+                .padding(18.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(text = "Fontes", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "A melhor fonte já é escolhida sozinha. Escolha outra só se quiser.",
+                    color = MutedText,
+                    fontSize = 12.sp,
+                )
+                LazyColumn(
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f, fill = false),
+                ) {
+                    itemsIndexed(sources, key = { _, option -> option.key }) { _, option ->
+                        val selected = option.key == currentKey
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) Color(0x337457F2) else Color(0x0FFFFFFF))
+                                .clickable { onSelect(option) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = (if (selected) "▶ " else "") + option.name.replace('\n', ' '),
+                                color = if (selected) Color.White else Color(0xFFE2E2E6),
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            com.stremio.mobile.presentation.components.StreamBadges(option)
+                            (option.cleanDescription ?: option.description)?.takeIf { it.isNotBlank() }?.let {
+                                Text(text = it, color = MutedText, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                ThemedTextButton(
+                    text = "Fechar",
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.End),
+                )
+            }
+        }
     }
 }
 

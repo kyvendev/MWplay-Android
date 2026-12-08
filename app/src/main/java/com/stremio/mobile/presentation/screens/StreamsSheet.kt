@@ -60,6 +60,7 @@ import com.stremio.mobile.data.model.StreamSortCriterion
 import com.stremio.mobile.data.model.parseSeedCount
 import com.stremio.mobile.data.model.parseSizeBytes
 import com.stremio.mobile.data.model.qualityScore
+import com.stremio.mobile.presentation.components.StreamBadges
 import com.stremio.mobile.presentation.components.ThemedCard
 import com.stremio.mobile.presentation.components.ThemedChip
 import com.stremio.mobile.presentation.components.ThemedIconButton
@@ -439,23 +440,6 @@ private fun StreamRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Quality Badge (if available, e.g. 4K, 1080p)
-                option.quality?.let { qual ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFF3B3F55))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = qual.uppercase(),
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
                 // Addon Provider Badge
                 if (option.addonTitle.isNotBlank()) {
                     Box(
@@ -486,7 +470,9 @@ private fun StreamRow(
                     modifier = Modifier.weight(1f, fill = false)
                 )
             }
-            
+            // Resolution, 🇵🇹 Portuguese audio/subtitles, Multiaudio/Multisubs, HDR, cached.
+            StreamBadges(option, modifier = Modifier.padding(top = 5.dp))
+
             // Metadata Badges Row (Seeds, Size, Origin)
             if (option.seeds != null || option.size != null || option.origin != null) {
                 Spacer(modifier = Modifier.height(6.dp))

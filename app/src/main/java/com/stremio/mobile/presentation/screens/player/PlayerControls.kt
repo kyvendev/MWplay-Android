@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -105,6 +106,8 @@ data class PlayerControlsState(
     val canSelectAudio: Boolean,
     val isMuted: Boolean,
     val volumeFraction: Float,
+    /** More than one source was found: the "Fontes" button lets the user pick another. */
+    val canSelectSource: Boolean = false,
 )
 
 class PlayerControlsActions(
@@ -124,6 +127,7 @@ class PlayerControlsActions(
     val onEnterPip: (() -> Unit)? = null,
     /** Locks the screen against accidental touches; null hides the button. */
     val onLock: (() -> Unit)? = null,
+    val onShowSources: () -> Unit = {},
 )
 
 @Composable
@@ -198,6 +202,11 @@ fun ClassicPlayerControls(
                 actions.onEnterPip?.let { enterPip ->
                     IconButton(onClick = enterPip) {
                         Icon(Icons.Outlined.PictureInPictureAlt, "Picture-in-Picture", tint = Color.White)
+                    }
+                }
+                if (state.canSelectSource) {
+                    IconButton(onClick = actions.onShowSources) {
+                        Icon(Icons.Outlined.SwapHoriz, "Fontes", tint = Color.White)
                     }
                 }
                 IconButton(onClick = actions.onShowCast) {

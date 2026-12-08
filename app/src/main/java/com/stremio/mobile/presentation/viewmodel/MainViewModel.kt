@@ -24,6 +24,8 @@ import com.stremio.mobile.data.translation.SynopsisTranslationRepository
 import com.stremio.mobile.notifications.NewEpisodeNotifier
 import com.stremio.mobile.player.SeriesTrackPreference
 import com.stremio.mobile.player.SeriesTrackPreferences
+import com.stremio.mobile.player.PlaybackCapabilitiesProbe
+import com.stremio.mobile.data.model.StreamRanker
 import com.stremio.mobile.player.intro.EpisodeRef
 import com.stremio.mobile.player.intro.IntroSkipSettings
 import com.stremio.mobile.player.intro.IntroTimestampRepository
@@ -301,6 +303,11 @@ class MainViewModel(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = MainUiState(),
     )
+
+    // Declared before init: observeAddons (started there) fills them.
+    private val installedAddonDescriptors = LinkedHashMap<String, com.stremio.core.types.addon.AddonDescriptor>()
+    private val similarCache = HashMap<String, List<CatalogItem>>()
+    private var similarJobKey: String? = null
 
     init {
         observeBoard()
@@ -1103,72 +1110,18 @@ class MainViewModel(
         selectedSection.value = MainSection.Home
     }
 
+    /**
+     * "Assistir": a movie, or a series resumed from Continue Watching, finds and plays the best
+     * source by itself. A series otherwise opens its episodes; picking one plays it the same way.
+     */
     fun openStreams(item: CatalogItem) {
         streamsJob?.cancel()
-        val rememberedSelection = localContinueWatchingStreamSelection(item)
-        if (rememberedSelection != null) {
-            openRememberedContinueWatchingStream(item, rememberedSelection, exact = true)
-            return
-        }
-        // A new episode of a series watched before: resume on the same server, not the picker.
-        val lastServer = lastServerSelection(item)
-        if (lastServer != null) {
-            openRememberedContinueWatchingStream(item, lastServer, exact = false)
-            return
-        }
-
-        streamsJob = launchStreamsMenuJob(item)
-    }
-
-    private fun openRememberedContinueWatchingStream(item: CatalogItem, rememberedSelection: LocalStreamSelection, exact: Boolean) {
-        val isSeries = item.type == "series"
-        streams.value = StreamsUiState(
-            forItem = item,
-            isOpen = false,
-            isLoading = true,
-            isSeries = isSeries,
-            selectedVideoId = if (isSeries) item.continueWatchingVideoId else null,
-        )
-
-        streamsJob = viewModelScope.launch {
-            runCatching { startServerInternal() }
-
-            val videoId = if (isSeries) item.continueWatchingVideoId else null
-            val matchedOption = runCatching {
-                withTimeoutOrNull(30_000) {
-                    catalogRepository.getMetaDetailsFlow(
-                        type = item.type,
-                        id = item.id,
-                        videoId = videoId,
-                        guessStreamPath = !isSeries,
-                    )
-                        .map { details ->
-                            if (isSeries && videoId != null) {
-                                episodeDisplayInfo(details, videoId)?.let { episode ->
-                                    streams.value = streams.value.copy(
-                                        selectedEpisodeLabel = episode.label,
-                                        releaseDateLabel = episode.releaseDate,
-                                    )
-                                }
-                            }
-                            val options = catalogRepository.extractStreams(details)
-                                .mapIndexed { index, coreStream -> buildStreamOption(index, coreStream) }
-                            if (exact) {
-                                options.firstOrNull { rememberedSelection.matches(it) }
-                            } else {
-                                rememberedSelection.pickSameServer(options)
-                            }
-                        }
-                        .first { it != null }
-                }
-            }.getOrNull()
-
-            if (matchedOption != null) {
-                playStream(matchedOption)
-            } else {
-                streams.value = StreamsUiState()
-                streamsJob = launchStreamsMenuJob(item)
-            }
+        val remembered = localContinueWatchingStreamSelection(item)
+        when {
+            item.type != "series" -> autoPlay(item, videoId = null, keepSheet = false, preferred = remembered)
+            item.isContinueWatching && !item.continueWatchingVideoId.isNullOrBlank() ->
+                autoPlay(item, videoId = item.continueWatchingVideoId, keepSheet = false, preferred = remembered)
+            else -> streamsJob = launchStreamsMenuJob(item)
         }
     }
 
@@ -1176,11 +1129,6 @@ class MainViewModel(
         if (!item.isContinueWatching) return null
         val videoId = continueWatchingVideoKey(item)
         return authRepository.getLocalStreamSelection(item.type, item.id, videoId)
-    }
-
-    private fun lastServerSelection(item: CatalogItem): LocalStreamSelection? {
-        if (!item.isContinueWatching || item.type != "series") return null
-        return authRepository.getLastServerSelection(item.type, item.id)
     }
 
     private fun continueWatchingVideoKey(item: CatalogItem): String {
@@ -1263,37 +1211,10 @@ class MainViewModel(
         val item = streams.value.forItem ?: return
         streamsJob?.cancel()
         streams.value = streams.value.copy(
-            selectedVideoId = episode.videoId,
             selectedEpisodeLabel = episodeDisplayLabel(episode.season, episode.episode, episode.title),
             releaseDateLabel = episode.releaseDate,
-            isLoading = true,
-            streams = emptyList(),
-            error = null,
         )
-        streamsJob = viewModelScope.launch {
-            runCatching { startServerInternal() }
-            val collector = launch {
-                catalogRepository.getMetaDetailsFlow(type = item.type, id = item.id, videoId = episode.videoId, guessStreamPath = false)
-                    .collect { details ->
-                        val options = catalogRepository.extractStreams(details).mapIndexed { index, coreStream ->
-                            buildStreamOption(index, coreStream)
-                        }
-                        if (streams.value.isOpen) {
-                            streams.value = streams.value.copy(
-                                streams = options,
-                                isLoading = options.isEmpty(),
-                            )
-                        }
-                    }
-            }
-            withTimeoutOrNull(30_000) { collector.join() }
-            if (streams.value.isOpen && streams.value.isLoading) {
-                streams.value = streams.value.copy(
-                    isLoading = false,
-                    error = if (streams.value.streams.isEmpty()) "Nenhuma fonte encontrada para este título." else null,
-                )
-            }
-        }
+        autoPlay(item, videoId = episode.videoId, keepSheet = true)
     }
 
     fun selectSeason(season: Int) {
@@ -1416,6 +1337,8 @@ class MainViewModel(
     fun closeStreams() {
         streamsJob?.cancel()
         streamsJob = null
+        autoJob?.cancel()
+        playJob?.cancel()
         streams.value = StreamsUiState()
     }
 
@@ -1463,6 +1386,7 @@ class MainViewModel(
                                 "error_message" to errorMsg
                             )
                         )
+                        if (streams.value.autoPlaying) { streams.value = streams.value.copy(isResolving = false); onSourceFailed(); return@launch }
                         streams.value = streams.value.copy(
                             isResolving = false,
                             error = errorMsg,
@@ -1470,11 +1394,14 @@ class MainViewModel(
                         return@launch
                     }
             }
-            val loaded = playbackRepository.resolveAndLoadStream(
-                option = option,
-                engine = engine,
-                displayTitle = playbackDisplayTitle(),
-            )
+            // A source that can't even be resolved in time is skipped like one that fails.
+            val loaded = withTimeoutOrNull(45_000L) {
+                playbackRepository.resolveAndLoadStream(
+                    option = option,
+                    engine = engine,
+                    displayTitle = playbackDisplayTitle(),
+                )
+            } ?: false
             if (!loaded) {
                 com.posthog.PostHog.capture(
                     event = "Stream Playback Failed",
@@ -1483,6 +1410,11 @@ class MainViewModel(
                         "error_message" to "Não foi possível preparar esta fonte para reprodução."
                     )
                 )
+                if (streams.value.autoPlaying) {
+                    streams.value = streams.value.copy(isResolving = false)
+                    onSourceFailed()
+                    return@launch
+                }
                 streams.value = streams.value.copy(isResolving = false, error = "Não foi possível preparar esta fonte para reprodução.")
                 return@launch
             }
@@ -1503,10 +1435,11 @@ class MainViewModel(
             showNoSeedsBanner.value = false
             noSeedsReason.value = null
             unhealthySinceMs = null
-            streams.value = streams.value.copy(isResolving = false, isOpen = false)
+            streams.value = streams.value.copy(isResolving = false, isOpen = false, currentKey = option.key)
             playerOpen.value = true
             observeAddonSubtitlesForPlayback()
             startHealthWatch(option)
+            watchPlaybackStart(option)
             loadIntroForCurrentEpisode()
         }
     }
@@ -1573,6 +1506,9 @@ class MainViewModel(
     }
 
     fun closePlayer() {
+        playbackStartJob?.cancel()
+        autoJob?.cancel()
+        if (streams.value.autoPlaying) streams.value = streams.value.copy(autoPlaying = false, autoStatus = null)
         playJob?.cancel()
         playJob = null
         nextVideoJob?.cancel()
@@ -1665,18 +1601,8 @@ class MainViewModel(
         }
     }
 
-    /** Switches to the best remaining candidate stream, ranked by seeds then closeness to the preferred quality. Returns false if there was nothing else to try. */
-    fun playNextBestStream(): Boolean {
-        val current = lastPlayedOption
-        val candidates = streams.value.streams.filter { it.key != current?.key }
-        val best = candidates.sortedWith(
-            compareByDescending<StreamOption> { parseSeedCount(it.seeds) }
-                .thenByDescending { qualityScore(it.quality, preferredQuality.value) }
-        ).firstOrNull() ?: return false
-        showNoSeedsBanner.value = false
-        playStream(best)
-        return true
-    }
+    /** Switches to the best source not tried yet (ranked like the automatic choice). Returns false if there was nothing else to try. */
+    fun playNextBestStream(): Boolean = tryNextSource(failWhenExhausted = false)
 
     /** Called every ~500ms by [PlayerScreen]'s position tracker. */
     fun onPlayerTick(positionMs: Long, durationMs: Long) {
@@ -1720,6 +1646,12 @@ class MainViewModel(
 
     /** Called when ExoPlayer reaches the end of the current stream. */
     fun onPlaybackEnded() {
+        // An engine can report "ended" when the stream fails before any picture (VLC does on a
+        // broken link): that is a source that didn't play, not the end of the video.
+        if (streams.value.autoPlaying && playerOpen.value) {
+            onSourceFailed()
+            return
+        }
         playbackRepository.reportEnded()
         val next = nextVideo.value
         if (profileSettings.value?.bingeWatching == true && next != null) {
@@ -1729,13 +1661,12 @@ class MainViewModel(
         }
     }
 
-    /** Plays [video] next: re-resolves its streams and auto-picks one, skipping the streams sheet. */
+    /** Plays [video] next: finds its best source the same way as "Assistir", skipping the sheet. */
     fun playNextVideo(video: com.stremio.core.types.resource.Video) {
         val item = streams.value.forItem ?: return
         playbackRepository.reportNextVideo()
         showNextVideoPopup.value = false
         streams.value = streams.value.copy(
-            selectedVideoId = video.id,
             selectedEpisodeLabel = episodeDisplayLabel(
                 season = video.seriesInfo?.season?.toInt(),
                 episode = video.seriesInfo?.episode?.toInt(),
@@ -1743,27 +1674,206 @@ class MainViewModel(
             ),
             releaseDateLabel = formatReleaseDate(video.released),
         )
-        nextVideoJob?.cancel()
-        nextVideoJob = viewModelScope.launch {
+        autoPlay(item, videoId = video.id, keepSheet = false)
+    }
+
+    // region automatic source -------------------------------------------------------------------
+
+    private val MAX_AUTO_SOURCES = 6
+    private val autoAttempted = mutableSetOf<String>()
+    private var autoJob: Job? = null
+    private var playbackStartJob: Job? = null
+    private var autoRuntimeMinutes: Int? = null
+
+    private fun rankStreams(options: List<StreamOption>): List<StreamOption> = StreamRanker.rank(
+        options = StreamRanker.primarySource(options),
+        capabilities = PlaybackCapabilitiesProbe.read(appContext),
+        runtimeMinutes = autoRuntimeMinutes,
+        preferredQuality = preferredQuality.value,
+    )
+
+    /** Torrentio answered, or every addon did: the list won't get better by waiting. */
+    private fun streamsSettled(details: com.stremio.core.models.MetaDetails): Boolean {
+        val loadables = details.streams
+        if (loadables.isEmpty()) return false
+        fun done(loadable: com.stremio.core.models.LoadableStreams) =
+            loadable.content != null && loadable.content !is com.stremio.core.models.LoadableStreams.Content.Loading
+        return loadables.any { StreamRanker.isPrimaryAddon(it.title) && done(it) } || loadables.all(::done)
+    }
+
+    /**
+     * Finds the streams of [item] (or of its episode [videoId]) and starts the best one; when it
+     * doesn't play, the next one is tried. The ranked list stays available for a manual choice.
+     * [preferred] is the stream this very video played with last time (Continue Watching).
+     */
+    fun autoPlay(item: CatalogItem, videoId: String?, keepSheet: Boolean, preferred: LocalStreamSelection? = null) {
+        streamsJob?.cancel()
+        autoJob?.cancel()
+        playbackStartJob?.cancel()
+        autoAttempted.clear()
+        autoRuntimeMinutes = null
+        val isSeries = item.type == "series"
+        val current = streams.value.takeIf { it.forItem?.id == item.id && it.forItem.type == item.type } ?: StreamsUiState()
+        streams.value = current.copy(
+            forItem = current.forItem ?: item,
+            isSeries = isSeries,
+            isOpen = keepSheet,
+            selectedVideoId = if (isSeries) videoId else null,
+            isLoading = true,
+            isResolving = false,
+            error = null,
+            streams = emptyList(),
+            selectedProvider = null,
+            autoPlaying = true,
+            autoStatus = "Procurando a melhor fonte…",
+            autoFailure = null,
+        )
+        autoJob = viewModelScope.launch {
             runCatching { startServerInternal() }
-            val collector = launch {
-                catalogRepository.getMetaDetailsFlow(type = item.type, id = item.id, videoId = video.id, guessStreamPath = false)
-                    .collect { details ->
-                        val options = catalogRepository.extractStreams(details).mapIndexed { index, coreStream ->
-                            buildStreamOption(index, coreStream)
-                        }
-                        if (options.isNotEmpty()) {
-                            val preferred = lastPlayedOption?.let { last ->
-                                options.firstOrNull { it.addonTitle == last.addonTitle }
+            var found: List<StreamOption> = emptyList()
+            withTimeoutOrNull(25_000L) {
+                catalogRepository.getMetaDetailsFlow(type = item.type, id = item.id, videoId = videoId, guessStreamPath = !isSeries)
+                    .map { details ->
+                        val meta = (details.metaItem?.content as? com.stremio.core.models.LoadableMetaItem.Content.Ready)?.value
+                        if (meta != null) autoRuntimeMinutes = StreamRanker.parseRuntimeMinutes(meta.runtime)
+                        if (isSeries && videoId != null) {
+                            episodeDisplayInfo(details, videoId)?.let { episode ->
+                                streams.value = streams.value.copy(selectedEpisodeLabel = episode.label, releaseDateLabel = episode.releaseDate)
                             }
-                            playStream(preferred ?: options.first())
-                            nextVideoJob?.cancel()
+                        } else if (!isSeries) {
+                            movieReleaseDate(details)?.let { streams.value = streams.value.copy(releaseDateLabel = it) }
                         }
+                        found = catalogRepository.extractStreams(details).mapIndexed { index, coreStream -> buildStreamOption(index, coreStream) }
+                        streamsSettled(details)
                     }
+                    .first { it }
             }
-            withTimeoutOrNull(30_000) { collector.join() }
+            var ranked = rankStreams(found)
+            preferred?.let { last -> ranked.firstOrNull { last.matches(it) }?.let { match -> ranked = listOf(match) + (ranked - match) } }
+            streams.value = streams.value.copy(streams = ranked, isLoading = false)
+            if (ranked.isEmpty()) {
+                failAutoPlay("Nenhuma fonte encontrada para este título.")
+            } else {
+                tryNextSource(failWhenExhausted = true)
+            }
         }
     }
+
+    /** Starts the best source not tried yet. Returns false when none is left. */
+    private fun tryNextSource(failWhenExhausted: Boolean): Boolean {
+        val next = streams.value.streams.firstOrNull { it.key !in autoAttempted }
+        if (next == null || autoAttempted.size >= MAX_AUTO_SOURCES) {
+            if (failWhenExhausted) failAutoPlay("Nenhuma das fontes encontradas conseguiu reproduzir este título.")
+            return false
+        }
+        autoAttempted += next.key
+        val attempt = autoAttempted.size
+        streams.value = streams.value.copy(
+            autoPlaying = true,
+            autoStatus = if (attempt == 1) "Preparando a melhor fonte…" else "Tentando outra fonte ($attempt)…",
+        )
+        showNoSeedsBanner.value = false
+        playStream(next)
+        return true
+    }
+
+    /** The source playing (or starting) didn't work: on to the next one. */
+    private fun onSourceFailed() {
+        if (!streams.value.autoPlaying && !playerOpen.value) return
+        tryNextSource(failWhenExhausted = true)
+    }
+
+    private fun failAutoPlay(message: String) {
+        autoJob?.cancel()
+        playbackStartJob?.cancel()
+        if (playerOpen.value) closePlayer()
+        streams.value = streams.value.copy(
+            isLoading = false,
+            isResolving = false,
+            autoPlaying = false,
+            autoStatus = null,
+            autoFailure = message,
+        )
+    }
+
+    /**
+     * Watches the stream just loaded: if no picture comes within the time limit, or every player
+     * engine gives up (also later, mid-playback), the next source is tried.
+     */
+    private fun watchPlaybackStart(option: StreamOption) {
+        playbackStartJob?.cancel()
+        val torrent = option.core.stream.source is com.stremio.core.types.resource.Stream.Source.Tramvai
+        playbackStartJob = viewModelScope.launch {
+            val startedAt = System.currentTimeMillis()
+            var deadline = startedAt + if (torrent) 60_000L else 35_000L
+            var revision = playbackRepository.state.value.playerRevision
+            var started = false
+            while (true) {
+                delay(1_000L)
+                if (!playerOpen.value || streams.value.currentKey != option.key) return@launch
+                val state = playbackRepository.state.value
+                if (state.allEnginesFailed) {
+                    onSourceFailed()
+                    return@launch
+                }
+                if (started) continue
+                val runtime = playbackRepository.getPlayer()?.runtimeState?.value
+                if (runtime != null && ((runtime.isPlaying && runtime.positionMs > 0) || (runtime.videoWidth > 0 && runtime.durationMs > 0 && !runtime.isBuffering))) {
+                    started = true
+                    streams.value = streams.value.copy(autoPlaying = false, autoStatus = null)
+                    continue
+                }
+                val now = System.currentTimeMillis()
+                // A new engine (EXO -> VLC -> MPV) gets its own time to start.
+                if (state.playerRevision != revision) {
+                    revision = state.playerRevision
+                    deadline = maxOf(deadline, now + 30_000L)
+                }
+                if (now > deadline.coerceAtMost(startedAt + 120_000L)) {
+                    onSourceFailed()
+                    return@launch
+                }
+            }
+        }
+    }
+
+    /** A source picked by hand, in the player or the list: plays it, the others stay as fallback. */
+    fun selectSource(option: StreamOption) {
+        autoAttempted += option.key
+        streams.value = streams.value.copy(autoFailure = null, autoPlaying = true, autoStatus = "Preparando a fonte escolhida…")
+        playStream(option)
+    }
+
+    fun retryAutoPlay() {
+        val current = streams.value
+        val item = current.forItem ?: return
+        autoPlay(item, videoId = current.selectedVideoId, keepSheet = current.isOpen)
+    }
+
+    /** From the failure dialog: shows every source found, to pick one. */
+    fun chooseSourceManually() {
+        streams.value = streams.value.copy(isOpen = true, autoFailure = null, autoPlaying = false, autoStatus = null, isLoading = false)
+    }
+
+    fun dismissAutoPlayFailure() {
+        val current = streams.value
+        streams.value = if (current.isOpen) current.copy(autoFailure = null) else StreamsUiState()
+    }
+
+    /** Back while the source is still being looked for. */
+    fun cancelAutoPlay() {
+        autoJob?.cancel()
+        playJob?.cancel()
+        playbackStartJob?.cancel()
+        val current = streams.value
+        streams.value = if (current.isOpen && current.isSeries) {
+            current.copy(autoPlaying = false, autoStatus = null, isResolving = false, isLoading = false, selectedVideoId = null, streams = emptyList())
+        } else {
+            StreamsUiState()
+        }
+    }
+
+    // endregion
 
     fun attachPlayerView(view: android.view.View) = playbackRepository.attachView(view)
 
@@ -2123,7 +2233,9 @@ class MainViewModel(
                                 trailer = trailer,
                                 trailerYouTubeId = trailerYouTubeId,
                                 isLoading = false,
+                                similar = similarCache[meta.type + ":" + meta.id].orEmpty(),
                             )
+                            loadSimilar(meta.type, meta.id, meta.links.filter { it.category.equals("genre", ignoreCase = true) || it.category.equals("genres", ignoreCase = true) }.map { it.name })
                         }
                         else -> {
                             selectedDetails.value = MetaDetails(item = item, isLoading = true)
@@ -2172,6 +2284,33 @@ class MainViewModel(
         return SynopsisView(text, translating = true, translated = false)
     }
 
+    // region similar titles ---------------------------------------------------------------------
+
+    /** Fills "Semelhantes" of the details being shown; never delays the details themselves. */
+    private fun loadSimilar(type: String, id: String, genres: List<String>) {
+        val key = "$type:$id"
+        if (similarCache.containsKey(key) || similarJobKey == key || genres.isEmpty()) return
+        similarJobKey = key
+        viewModelScope.launch {
+            val titles = withContext(Dispatchers.IO) {
+                runCatching {
+                    catalogRepository.similarTitles(
+                        sources = catalogRepository.similarCatalogSources(installedAddonDescriptors.values.toList()),
+                        type = type,
+                        id = id,
+                        genres = genres,
+                    )
+                }.onFailure { Timber.w(it, "Similar titles failed") }.getOrDefault(emptyList())
+            }
+            if (similarJobKey == key) similarJobKey = null
+            similarCache[key] = titles
+            val shown = selectedDetails.value ?: return@launch
+            if (shown.item.id == id && shown.item.type == type) selectedDetails.value = shown.copy(similar = titles)
+        }
+    }
+
+    // endregion
+
     fun closeDetails() {
         detailsJob?.cancel()
         detailsJob = null
@@ -2201,10 +2340,101 @@ class MainViewModel(
         }
     }
 
+    // region library management ----------------------------------------------------------------
+
+    /** Items just removed from the library, offered back for a few seconds ("Desfazer"). */
+    data class LibraryUndo(val items: List<CatalogItem>, val message: String, val id: Long = System.nanoTime())
+
+    private val _libraryUndo = MutableStateFlow<LibraryUndo?>(null)
+    val libraryUndo: StateFlow<LibraryUndo?> = _libraryUndo
+    private var libraryUndoJob: Job? = null
+    private val _libraryClearing = MutableStateFlow(false)
+    val libraryClearing: StateFlow<Boolean> = _libraryClearing
+
+    private fun offerLibraryUndo(items: List<CatalogItem>, message: String) {
+        val undo = LibraryUndo(items, message)
+        _libraryUndo.value = undo
+        libraryUndoJob?.cancel()
+        libraryUndoJob = viewModelScope.launch {
+            delay(10_000L)
+            if (_libraryUndo.value?.id == undo.id) _libraryUndo.value = null
+        }
+    }
+
+    /** Removes one title from the library only (its watch progress stays with the account). */
+    fun removeFromLibrary(item: CatalogItem) {
+        catalogRepository.removeFromLibrary(item.id)
+        offerLibraryUndo(listOf(item), "\"${item.name}\" foi removido da biblioteca")
+    }
+
+    /**
+     * Removes every title from the library, whatever filter is shown. Only library entries are
+     * touched: addons, settings, account and caches stay as they are.
+     */
+    fun clearLibrary() {
+        if (_libraryClearing.value) return
+        _libraryClearing.value = true
+        viewModelScope.launch {
+            val previousRequest = libraryWithFilters.value?.selected?.request
+            val removed = mutableListOf<CatalogItem>()
+            try {
+                val allRequest = com.stremio.core.models.LibraryWithFilters.LibraryRequest(
+                    type = null,
+                    sort = com.stremio.core.models.LibraryWithFilters.Sort.LAST_WATCHED,
+                    page = 1L,
+                )
+                catalogRepository.loadLibrary(allRequest)
+                // Each pass removes the page shown; removed titles leave it, so the next page follows.
+                for (pass in 0 until 200) {
+                    val page = withTimeoutOrNull(5_000L) {
+                        catalogRepository.getLibraryFlow()
+                            .map { library -> (library.selected?.request?.type == null) to library.catalog }
+                            .first { (allTypes, catalog) -> allTypes && catalog.none { item -> removed.any { it.id == item.id } } }
+                            .second
+                    } ?: break
+                    if (page.isEmpty()) break
+                    page.forEach { item ->
+                        removed += CatalogItem(
+                            id = item.id,
+                            type = item.type,
+                            name = item.name,
+                            poster = item.poster,
+                            background = null,
+                            releaseInfo = null,
+                            imdbRating = null,
+                        )
+                        catalogRepository.removeFromLibrary(item.id)
+                    }
+                }
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to clear the library")
+            } finally {
+                previousRequest?.let { request -> runCatching { catalogRepository.loadLibrary(request.copy(page = 1L)) } }
+                _libraryClearing.value = false
+                if (removed.isNotEmpty()) offerLibraryUndo(removed.toList(), "Biblioteca limpa: ${removed.size} ${if (removed.size == 1) "título removido" else "títulos removidos"}")
+            }
+        }
+    }
+
+    fun undoLibraryRemoval() {
+        val undo = _libraryUndo.value ?: return
+        _libraryUndo.value = null
+        libraryUndoJob?.cancel()
+        undo.items.forEach { catalogRepository.addToLibrary(it) }
+    }
+
+    fun dismissLibraryUndo() {
+        _libraryUndo.value = null
+    }
+
+    // endregion
+
     private fun observeAddons() {
         viewModelScope.launch {
             addonRepository.getAddonsFlow().collect { raw ->
-                addons.value = addonRepository.extractAddonsUiState(raw)
+                val uiState = addonRepository.extractAddonsUiState(raw)
+                addons.value = uiState
+                if (!uiState.isBrowsingRemote) uiState.items.forEach { installedAddonDescriptors[it.transportUrl] = it.descriptor }
             }
         }
     }

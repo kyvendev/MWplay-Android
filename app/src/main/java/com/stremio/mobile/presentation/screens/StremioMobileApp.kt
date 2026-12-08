@@ -142,6 +142,11 @@ fun StremioMobileApp(viewModel: MainViewModel, showIntro: Boolean = false) {
                     continueWatchingActionsEnabled = !streamsState.isOpen && !streamsState.isResolving && !isPlayerOpen,
                     onCloseDetails = viewModel::closeDetails,
                     onToggleLibrary = viewModel::toggleLibrary,
+                    onRemoveFromLibrary = viewModel::removeFromLibrary,
+                    onClearLibrary = viewModel::clearLibrary,
+                    onUndoLibraryRemoval = viewModel::undoLibraryRemoval,
+                    libraryUndo = viewModel.libraryUndo.collectAsStateWithLifecycle().value,
+                    libraryClearing = viewModel.libraryClearing.collectAsStateWithLifecycle().value,
                     onOpenStreams = viewModel::openStreams,
                     onStartServer = viewModel::startServer,
                     onStopServer = viewModel::stopServer,
@@ -236,6 +241,7 @@ fun StremioMobileApp(viewModel: MainViewModel, showIntro: Boolean = false) {
                         onBack = viewModel::closeDetails,
                         onToggleLibrary = { viewModel.toggleLibrary(details.item) },
                         onOpenStreams = { viewModel.openStreams(details.item) },
+                        onOpenSimilar = viewModel::openDetails,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .clickable(
@@ -275,7 +281,9 @@ fun StremioMobileApp(viewModel: MainViewModel, showIntro: Boolean = false) {
 
             if (streamsState.isOpen) {
                 BackHandler {
-                    if (streamsState.isSeries && streamsState.selectedVideoId != null) {
+                    if (streamsState.autoPlaying) {
+                        viewModel.cancelAutoPlay()
+                    } else if (streamsState.isSeries && streamsState.selectedVideoId != null) {
                         viewModel.backToEpisodes()
                     } else {
                         viewModel.closeStreams()
@@ -285,13 +293,15 @@ fun StremioMobileApp(viewModel: MainViewModel, showIntro: Boolean = false) {
                     state = streamsState,
                     preferredQuality = state.preferredQuality,
                     onBack = {
-                        if (streamsState.isSeries && streamsState.selectedVideoId != null) {
+                        if (streamsState.autoPlaying) {
+                            viewModel.cancelAutoPlay()
+                        } else if (streamsState.isSeries && streamsState.selectedVideoId != null) {
                             viewModel.backToEpisodes()
                         } else {
                             viewModel.closeStreams()
                         }
                     },
-                    onSelect = viewModel::playStream,
+                    onSelect = viewModel::selectSource,
                     onSelectEpisode = viewModel::selectEpisode,
                     onSelectSeason = viewModel::selectSeason,
                     onSelectProvider = viewModel::selectStreamProvider,
@@ -303,12 +313,44 @@ fun StremioMobileApp(viewModel: MainViewModel, showIntro: Boolean = false) {
             // Visual layer over the existing resolving state. It sits below the player, which
             // continues it until the first frame plays (same window, so there is no flash).
             PlaybackLoadingOverlay(
-                info = remember(streamsState.forItem, streamsState.selectedVideoId, streamsState.selectedEpisodeLabel, streamsState.episodes) {
+                info = remember(streamsState.forItem, streamsState.selectedVideoId, streamsState.selectedEpisodeLabel, streamsState.episodes, streamsState.autoStatus) {
                     streamsState.toPlaybackLoadingInfo()
                 },
-                visible = streamsState.isResolving && !isPlayerOpen,
+                visible = (streamsState.isResolving || streamsState.autoPlaying) && !isPlayerOpen,
                 modifier = Modifier.fillMaxSize(),
             )
+            // A movie (or an episode resumed from Continue Watching) looks for its source without the
+            // list of sources; Back cancels.
+            if (!streamsState.isOpen && streamsState.autoPlaying && !isPlayerOpen) {
+                BackHandler(onBack = viewModel::cancelAutoPlay)
+            }
+
+            streamsState.autoFailure?.let { message ->
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = viewModel::dismissAutoPlayFailure,
+                    title = { Text(text = "Não foi possível reproduzir", color = Color.White, fontWeight = FontWeight.Bold) },
+                    text = { Text(text = message, color = MutedText) },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = viewModel::retryAutoPlay) {
+                            Text(text = "Tentar novamente", color = AccentPurple, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (streamsState.streams.isNotEmpty()) {
+                                androidx.compose.material3.TextButton(onClick = viewModel::chooseSourceManually) {
+                                    Text(text = "Escolher fonte", color = Color.White)
+                                }
+                            }
+                            androidx.compose.material3.TextButton(onClick = viewModel::dismissAutoPlayFailure) {
+                                Text(text = "Fechar", color = MutedText)
+                            }
+                        }
+                    },
+                    containerColor = Color(0xFF2A2935),
+                    shape = RoundedCornerShape(20.dp),
+                )
+            }
 
             if (state.showMobileDataWarning) {
                 var disableWarning by remember { mutableStateOf(false) }
@@ -600,6 +642,9 @@ fun StremioMobileApp(viewModel: MainViewModel, showIntro: Boolean = false) {
                     showNoSeedsBanner = state.showNoSeedsBanner,
                     noSeedsReason = state.noSeedsReason,
                     onPlayNextBestStream = { viewModel.playNextBestStream() },
+                    sources = streamsState.streams,
+                    currentSourceKey = streamsState.currentKey,
+                    onSelectSource = viewModel::selectSource,
                     globalUiStyle = if (state.playerUiStyle == "global") state.globalUiStyle else state.playerUiStyle,
                     glassEffectsMode = state.glassEffectsMode,
                     globalGlassAlpha = state.globalGlassAlpha,
@@ -711,6 +756,11 @@ private fun BoardScreen(
     continueWatchingActionsEnabled: Boolean,
     onCloseDetails: () -> Unit,
     onToggleLibrary: (CatalogItem) -> Unit,
+    onRemoveFromLibrary: (CatalogItem) -> Unit = {},
+    onClearLibrary: () -> Unit = {},
+    onUndoLibraryRemoval: () -> Unit = {},
+    libraryUndo: MainViewModel.LibraryUndo? = null,
+    libraryClearing: Boolean = false,
     onOpenStreams: (CatalogItem) -> Unit,
     onStartServer: () -> Unit,
     onStopServer: () -> Unit,
@@ -822,6 +872,41 @@ private fun BoardScreen(
 
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val gridColumns = rememberPosterGridColumns()
+    // Library management: "Gerenciar" turns a poster tap into "remove this title".
+    var libraryManaging by rememberSaveable { mutableStateOf(false) }
+    var confirmClearLibrary by remember { mutableStateOf(false) }
+    var pendingLibraryRemoval by remember { mutableStateOf<CatalogItem?>(null) }
+    LaunchedEffect(state.selectedSection, state.library.items.isEmpty()) {
+        if (state.selectedSection != MainSection.Library || state.library.items.isEmpty()) libraryManaging = false
+    }
+    pendingLibraryRemoval?.let { item ->
+        LibraryConfirmDialog(
+            title = "Remover da biblioteca?",
+            message = "\"${item.name}\" sai da sua biblioteca. Nada mais é apagado.",
+            confirmLabel = "Remover",
+            onConfirm = {
+                pendingLibraryRemoval = null
+                onRemoveFromLibrary(item)
+            },
+            onDismiss = { pendingLibraryRemoval = null },
+        )
+    }
+    if (confirmClearLibrary) {
+        LibraryConfirmDialog(
+            title = "Limpar biblioteca?",
+            message = "Todos os ${state.library.items.size.takeIf { it > 0 }?.let { "$it " } ?: ""}títulos salvos na biblioteca serão removidos. " +
+                "Addons, configurações, conta e cache não são afetados. Você poderá desfazer por alguns segundos.",
+            confirmLabel = "Limpar tudo",
+            onConfirm = {
+                confirmClearLibrary = false
+                libraryManaging = false
+                onClearLibrary()
+            },
+            onDismiss = { confirmClearLibrary = false },
+        )
+    }
+    // Back leaves the library's remove mode first.
+    BackHandler(enabled = libraryManaging && state.selectedSection == MainSection.Library) { libraryManaging = false }
     val isAddonsSettingsPage = state.selectedSection == MainSection.Settings &&
             settingsSubScreen == SettingsSubScreen.Addons
     CompositionLocalProvider(
@@ -991,13 +1076,26 @@ private fun BoardScreen(
                         )
                     }
                     val items = state.library.items
+                    item {
+                        LibraryActionsRow(
+                            hasItems = items.isNotEmpty(),
+                            managing = libraryManaging,
+                            clearing = libraryClearing,
+                            undo = libraryUndo,
+                            onToggleManaging = { libraryManaging = !libraryManaging },
+                            onClear = { confirmClearLibrary = true },
+                            onUndo = onUndoLibraryRemoval,
+                        )
+                    }
                     if (items.isEmpty()) {
                         item { EmptyState("Adicione filmes e séries pela tela de detalhes para montar sua biblioteca.") }
                     } else {
                         val chunks = items.chunked(gridColumns)
                         chunks.forEach { rowItems ->
                             item(contentType = "poster-row") {
-                                PosterGridRow(rowItems, gridColumns, onOpenDetails)
+                                PosterGridRow(rowItems, gridColumns) { item ->
+                                    if (libraryManaging) pendingLibraryRemoval = item else onOpenDetails(item)
+                                }
                             }
                         }
                     }
@@ -1318,6 +1416,75 @@ fun DropdownFilter(
             }
         }
     }
+}
+
+/** "Gerenciar" / "Limpar biblioteca" / "Desfazer", below the library filters. */
+@Composable
+private fun LibraryActionsRow(
+    hasItems: Boolean,
+    managing: Boolean,
+    clearing: Boolean,
+    undo: MainViewModel.LibraryUndo?,
+    onToggleManaging: () -> Unit,
+    onClear: () -> Unit,
+    onUndo: () -> Unit,
+) {
+    if (!hasItems && undo == null && !clearing) return
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (hasItems) {
+                com.stremio.mobile.presentation.components.ThemedChip(selected = managing, enabled = !clearing, onClick = onToggleManaging) {
+                    Text(if (managing) "Concluir" else "Gerenciar", color = if (managing) Color.White else MutedText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                com.stremio.mobile.presentation.components.ThemedChip(enabled = !clearing, onClick = onClear) {
+                    Text("Limpar biblioteca", color = MutedText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (clearing) {
+                androidx.compose.material3.CircularProgressIndicator(color = AccentPurple, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                Text("Limpando…", color = MutedText, fontSize = 13.sp)
+            }
+            if (undo != null) {
+                com.stremio.mobile.presentation.components.ThemedChip(selected = true, onClick = onUndo) {
+                    Text("Desfazer", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        when {
+            undo != null -> Text(undo.message, color = MutedText, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            managing -> Text("Toque em um título para removê-lo da biblioteca.", color = Color(0xFFFFC66D), fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun LibraryConfirmDialog(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = title, color = Color.White, fontWeight = FontWeight.Bold) },
+        text = { Text(text = message, color = MutedText) },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onConfirm) {
+                Text(text = confirmLabel, color = Color(0xFFFF8A80), fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text(text = "Cancelar", color = MutedText)
+            }
+        },
+        containerColor = Color(0xFF2A2935),
+        shape = RoundedCornerShape(20.dp),
+    )
 }
 
 @Composable

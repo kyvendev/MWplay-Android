@@ -10,7 +10,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-data class PlaybackState(val activeUri:String?=null,val title:String?=null,val isPlaying:Boolean=false,val playerRevision:Long=0L,val castUri:String?=null,val castRequiresHeaders:Boolean=false,val activeSelectionId:Long?=null,val selectedSelectionId:Long?=null)
+data class PlaybackState(val activeUri:String?=null,val title:String?=null,val isPlaying:Boolean=false,val playerRevision:Long=0L,val castUri:String?=null,val castRequiresHeaders:Boolean=false,val activeSelectionId:Long?=null,val selectedSelectionId:Long?=null,
+    /** Every engine (EXO -> VLC -> MPV) failed on this stream: another source has to be tried. */
+    val allEnginesFailed:Boolean=false)
 
 class PlaybackManager(private val context:Context){
     private val mutableState=MutableStateFlow(PlaybackState()); val state:StateFlow<PlaybackState> = mutableState
@@ -37,8 +39,8 @@ class PlaybackManager(private val context:Context){
         fallbackFrom(p.engine,runtime.positionMs.takeIf{it>0}?:request?.start?:0,p)
     }}}
     private fun fallbackFrom(engine:PlayerEngine,position:Long,old:Player?){
-        val next=when(engine){PlayerEngine.EXO->PlayerEngine.VLC;PlayerEngine.VLC->PlayerEngine.MPV;PlayerEngine.MPV->null}?:return
-        if(next in attempted)return
+        val next=when(engine){PlayerEngine.EXO->PlayerEngine.VLC;PlayerEngine.VLC->PlayerEngine.MPV;PlayerEngine.MPV->null}
+        if(next==null||next in attempted){mutableState.value=mutableState.value.copy(allEnginesFailed=true);return}
         observer?.cancel();if(old!=null&&player===old){old.release();player=null}
         startEngine(next,position)
     }
