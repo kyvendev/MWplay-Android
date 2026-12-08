@@ -244,6 +244,23 @@ describe('player with automatic source switch', () => {
     expect(document.querySelector('.player__notice')?.textContent).toBe('MW Server 1 não iniciou em 30 s. Tentando MW Server 2…');
   });
 
+  it('Áudio without browser tracks switches to a dubbed source', async () => {
+    const dubbed = { ...second, stream: { url: second.stream.url, description: 'Filme.2023.DUBLADO.1080p' } };
+    setPlaybackRequest({ ...base, alternatives: [first, dubbed, third] });
+    const fake = createFakeCore({ ctx: ctxFixture(true), player: playerFor(first) });
+    render(
+      <CoreProvider core={fake.core}>
+        <PlayerPage />
+      </CoreProvider>,
+    );
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Áudio' }));
+    expect(screen.getByRole('radio', { name: 'Idioma original' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('radio', { name: 'Português (dublado)' }));
+    await act(async () => {});
+    expect(loads(fake)).toEqual([first.stream.url, dubbed.stream.url]);
+  });
+
   it('closing the player cancels the switch', async () => {
     const { fake, view } = mount(playerFor(first, null));
     await act(async () => {});

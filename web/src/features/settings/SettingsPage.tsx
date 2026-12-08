@@ -1,10 +1,8 @@
-import { useState } from 'react';
 import type { UiPreference } from '../../app/uiMode';
 import { LogoutIcon } from '../../components/icons';
 import { useCore, useCoreState } from '../../services/stremio/CoreProvider';
 import { APP_VERSION } from '../../shared/config';
 import { useIntroSettings } from '../player/introSkip';
-import { readFailoverConfig, writeFailoverEnabled } from '../../shared/sourceFailover';
 
 const SUBTITLE_LANGUAGES: { value: string | null; label: string }[] = [
   { value: null, label: 'Nenhum' },
@@ -23,7 +21,6 @@ export function SettingsPage({ uiPreference, onUiPreference }: { uiPreference: U
   const ctx = useCoreState('ctx');
   const settings = ctx?.profile.settings;
   const [intro, setIntro] = useIntroSettings();
-  const [failoverEnabled, setFailoverEnabled] = useState(() => readFailoverConfig().enabled);
   const update = (patch: Partial<NonNullable<typeof settings>>) => {
     if (settings) core.updateSettings({ ...settings, ...patch });
   };
@@ -112,23 +109,6 @@ export function SettingsPage({ uiPreference, onUiPreference }: { uiPreference: U
             Em séries e animes, com o tempo da abertura buscado no TheIntroDB, AniSkip e SkipDB. Manual mostra o botão durante a abertura; automático pula assim que ela
             começa, uma vez por episódio. Sem dados confiáveis, nada é pulado.
           </p>
-        </section>
-
-        <section className="settings__card" aria-label="Troca automática de fonte">
-          <div className="settings__row">
-            <label htmlFor="source-failover">Trocar fonte se não iniciar em 30 s</label>
-            <input
-              id="source-failover"
-              type="checkbox"
-              className="toggle focusable"
-              checked={failoverEnabled}
-              onChange={(event) => {
-                setFailoverEnabled(event.target.checked);
-                writeFailoverEnabled(event.target.checked);
-              }}
-            />
-          </div>
-          <p className="settings__hint">Se a fonte escolhida não começar a tocar, tenta Torrentio, FrostStream e BestCine, nessa ordem.</p>
         </section>
 
         <section className="settings__card" aria-label="Sobre">

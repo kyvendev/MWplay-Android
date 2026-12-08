@@ -8,7 +8,7 @@ import { srtToVtt, streamKind } from '../../services/stremio/streams';
 import type { Player, Stream, StreamState, Subtitles } from '../../services/stremio/types';
 import { PROGRESS_REPORT_INTERVAL_MS } from '../../shared/config';
 import { browserCapabilities, candidateName, candidatesFrom, getPlaybackRequest, setPlaybackRequest, type PlaybackCandidate, type PlaybackRequest } from './playbackRequest';
-import { FAILOVER_MESSAGES, PlaybackStartDetector, RANKED_MAX_ATTEMPTS, readFailoverConfig, SourceFailoverSession } from '../../shared/sourceFailover';
+import { DEFAULT_FAILOVER_CONFIG, FAILOVER_MESSAGES, PlaybackStartDetector, RANKED_MAX_ATTEMPTS, SourceFailoverSession } from '../../shared/sourceFailover';
 import { hasPortugueseAudio, PT_BR, rankStreams, serverName, streamInsights } from '../../shared/streamRanking';
 import { findNext, focusElement, type Direction } from '../tv/spatialNav';
 import { requestSourceList } from '../catalog/DetailsPage';
@@ -49,7 +49,7 @@ export function PlayerPage() {
  */
 function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
   // Best source first, then the next best ones (any addon), up to RANKED_MAX_ATTEMPTS.
-  const config = useMemo(() => ({ ...readFailoverConfig(), ranked: true, maxAttempts: RANKED_MAX_ATTEMPTS }), []);
+  const config = useMemo(() => ({ ...DEFAULT_FAILOVER_CONFIG, enabled: true, ranked: true, maxAttempts: RANKED_MAX_ATTEMPTS }), []);
   // Live streams of the video: "Continuar assistindo" may start before FrostStream or BestCine answer.
   // Kept in a ref: addon answers must not restart the 30 s clock.
   const liveDetails = useCoreState('meta_details');
@@ -206,6 +206,9 @@ function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
   );
 }
 
+/** Where the next source starts after an audio language switch (ms); null: from the library. */
+let switchPositionMs: number | null = null;
+
 /** True when the core's Player model belongs to this request (it may still hold the previous one). */
 function belongsTo(player: Player | null, stream: Stream): boolean {
   const selected = player?.selected?.stream;
@@ -327,9 +330,11 @@ function PlayerView({
     };
   }, []);
 
-  // Resume where the library says the user stopped (same source of truth as the apps).
+  // Resume where the library says the user stopped (same source of truth as the apps); after a
+  // language switch, exactly where the previous source was.
   const resumeMs = useRef(0);
   resumeMs.current = useMemo(() => {
+    if (switchPositionMs !== null) return switchPositionMs;
     const state = current?.libraryItem?.state;
     if (!state || state.timeOffset <= 0) return 0;
     const videoId = request.streamRequest?.path.id ?? null;
@@ -341,6 +346,7 @@ function PlayerView({
     setError(null);
     setStarted(false);
     setBuffering(true);
+    switchPositionMs = null;
     engine.current.load(playableUrl, resumeMs.current).then(() => {
       video.current?.play().catch(() => setPaused(true));
     });
@@ -726,6 +732,17 @@ function PlayerView({
   // Portuguese first (as in the apps): a Portuguese dub needs no subtitles; without one, Portuguese
   // subtitles are turned on. A choice saved for the title always wins.
   const streamSaysPortuguese = useMemo(() => hasPortugueseAudio(streamInsights(request.stream)), [request.stream]);
+  // Browsers list no audio tracks for MP4/MKV files (only Safari and HLS do): the language is
+  // then chosen by switching to the best source with that audio, dubbed or original.
+  const audioLanguages = useMemo(() => {
+    const portuguese = sources.filter((source) => hasPortugueseAudio(streamInsights(source.stream)));
+    const original = sources.filter((source) => !hasPortugueseAudio(streamInsights(source.stream)));
+    const best = (group: PlaybackCandidate[]) => group.find((source) => source.key === currentSourceKey) ?? group[0] ?? null;
+    return [
+      { id: 'pt', label: 'Português (dublado)', source: best(portuguese) },
+      { id: 'original', label: 'Idioma original', source: best(original) },
+    ];
+  }, [sources, currentSourceKey]);
   const selectedAudio = audioTracks.find((track) => track.selected) ?? null;
   const audioIsPortuguese = selectedAudio ? languageBase(selectedAudio.language) === 'pt' : audioTracks.length === 0 && streamSaysPortuguese;
   const autoSubtitleDone = useRef(false);
@@ -1023,8 +1040,8 @@ function PlayerView({
             <button type="button" className="icon-button focusable" aria-label="Legendas" onClick={() => setMenu('subtitles')}>
               <SubtitlesIcon />
             </button>
-            {audioTracks.length > 0 && (
-              <button type="button" className="icon-button focusable" aria-label="Áudio" onClick={() => setMenu('audio')}>
+            {(audioTracks.length > 0 || sources.length > 0) && (
+              <button type="button" className="icon-button focusable" aria-label="Áudio" title="Áudio" onClick={() => setMenu('audio')}>
                 <AudioIcon />
               </button>
             )}
@@ -1123,6 +1140,16 @@ function PlayerView({
       {menu === 'audio' && (
         <AudioPanel
           tracks={audioTracks}
+          languages={audioLanguages.map(({ id, label, source }) => ({ id, label, available: source !== null }))}
+          currentLanguage={streamSaysPortuguese ? 'pt' : 'original'}
+          onLanguage={(id) => {
+            setMenu(null);
+            const choice = audioLanguages.find((language) => language.id === id);
+            if (!choice?.source || choice.source.key === currentSourceKey) return;
+            const position = video.current?.currentTime ?? 0;
+            switchPositionMs = position > 0 ? position * 1000 : null;
+            onPickSource(choice.source);
+          }}
           onClose={() => setMenu(null)}
           onSelect={(track) => {
             autoAudioDone.current = true;

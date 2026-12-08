@@ -212,7 +212,41 @@ function Stepper({ label, value, onStep }: { label: string; value: string; onSte
   );
 }
 
-export function AudioPanel({ tracks, onSelect, onClose }: { tracks: TrackOption[]; onSelect: (track: TrackOption) => void; onClose: () => void }) {
+/** An audio language reached by switching source, when the browser cannot switch tracks in the file. */
+export interface AudioLanguageChoice {
+  id: string;
+  label: string;
+  available: boolean;
+}
+
+export function AudioPanel({
+  tracks,
+  onSelect,
+  onClose,
+  languages = [],
+  currentLanguage = null,
+  onLanguage = () => undefined,
+}: {
+  tracks: TrackOption[];
+  onSelect: (track: TrackOption) => void;
+  onClose: () => void;
+  languages?: AudioLanguageChoice[];
+  currentLanguage?: string | null;
+  onLanguage?: (id: string) => void;
+}) {
+  if (tracks.length === 0) {
+    const usable = languages.filter((language) => language.available || language.id === currentLanguage);
+    return (
+      <Modal title="Áudio" onClose={onClose}>
+        <p className="settings__hint">
+          {usable.length > 1
+            ? 'O navegador não troca a faixa de áudio dentro deste arquivo. O MW Play troca para uma fonte com o idioma escolhido e continua de onde parou.'
+            : 'O navegador não troca a faixa de áudio dentro deste arquivo, e as outras fontes deste título têm o mesmo idioma.'}
+        </p>
+        <OptionList options={usable.map((language) => ({ value: language.id, label: language.label }))} selected={currentLanguage ?? ''} onSelect={onLanguage} />
+      </Modal>
+    );
+  }
   const named = tracks.map((track, index) => {
     const name = track.language ? languageName(track.language) : null;
     const own = meaningfulTrackName(track.label, track.language);
