@@ -9,8 +9,7 @@ import type { Player, Stream, StreamState, Subtitles } from '../../services/stre
 import { PROGRESS_REPORT_INTERVAL_MS } from '../../shared/config';
 import { browserCapabilities, candidateName, candidatesFrom, getPlaybackRequest, setPlaybackRequest, type PlaybackCandidate, type PlaybackRequest } from './playbackRequest';
 import { DEFAULT_FAILOVER_CONFIG, FAILOVER_MESSAGES, PlaybackStartDetector, RANKED_MAX_ATTEMPTS, SourceFailoverSession } from '../../shared/sourceFailover';
-import { hasPortugueseAudio, PT_BR, rankStreams, serverName, streamInsights } from '../../shared/streamRanking';
-import { audioTier, canDecode, knownProbe, orderByAudio, playedTrack, probeStream, type AudioProbe } from '../../shared/mediaProbe';
+import { hasPortugueseAudio, lacksBrowserAudio, PT_BR, rankStreams, serverName, streamInsights } from '../../shared/streamRanking';
 import { findNext, focusElement, type Direction } from '../tv/spatialNav';
 import { requestSourceList } from '../catalog/DetailsPage';
 import { AudioPanel, CastPanel, FailoverPanel, MirrorPanel, SkipIntroButton, SourcesPanel, SubtitleOverlay, SubtitlesPanel } from './PlayerPanels';
@@ -20,7 +19,6 @@ import {
   ASPECT_MODES,
   formatSpeed,
   languageBase,
-  languageName,
   meaningfulTrackName,
   nextSpeed,
   normalizeLanguage,
@@ -106,9 +104,7 @@ function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
     });
     const labels = new Map(known.filter((item) => item.label).map((item) => [item.key, item.label!] as const));
     let nextNumber = labels.size;
-    const labelled = rankStreams(merged, browserCapabilities()).map((item) => ({ ...item, label: labels.get(item.key) ?? serverName(nextNumber++) }));
-    // What the files really play (read from their headers): Portuguese with sound first, silent last.
-    return orderByAudio(labelled, browserCapabilities(), labelled.map((item) => knownProbe(item.stream))).sort((a, b) => Number(b.playable) - Number(a.playable));
+    return rankStreams(merged, browserCapabilities()).map((item) => ({ ...item, label: labels.get(item.key) ?? serverName(nextNumber++) }));
   }, [initial]);
   const sources = useMemo(() => rankSources().filter((item) => item.playable), [rankSources, liveDetails]);
   const nameOf = useCallback(
@@ -173,7 +169,7 @@ function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
       const current = attempt.request.candidate;
       if (current) silent.current.add(current.key);
       const candidates = rankSources().filter((item) => item.playable && !silent.current.has(item.key));
-      const next = candidates.find((item) => audioTier(item.stream, knownProbe(item.stream), browserCapabilities()) < 2) ?? candidates[0];
+      const next = candidates.find((item) => !lacksBrowserAudio(streamInsights(item.stream), browserCapabilities())) ?? candidates[0];
       const name = current ? nameOf(current) : 'Esta fonte';
       if (!next || silent.current.size > RANKED_MAX_ATTEMPTS) {
         showNotice(SILENT_MESSAGES.none(name));
@@ -772,66 +768,18 @@ function PlayerView({
   // never after the user picked one.
   // Portuguese first (as in the apps): a Portuguese dub needs no subtitles; without one, Portuguese
   // subtitles are turned on. A choice saved for the title always wins.
-  // Browsers play only the first audio track of an MP4/MKV file and list none (only Safari and HLS
-  // do): the file header says which language that is. Without it, a "Multiaudio" file counts as
-  // unknown, never as Portuguese (its first track is usually the original language).
-  const [fileAudio, setFileAudio] = useState<AudioProbe | null | undefined>(() => knownProbe(request.stream));
-  useEffect(() => {
-    let alive = true;
-    probeStream(request.stream).then((probe) => alive && probe && setFileAudio(probe));
-    return () => {
-      alive = false;
-    };
-  }, [request.stream]);
-  const streamSaysPortuguese = useMemo(() => {
-    const played = fileAudio ? playedTrack(fileAudio) : null;
-    if (played) return played.language === 'pt';
-    const insights = streamInsights(request.stream);
-    return hasPortugueseAudio(insights) && !insights.multiAudio;
-  }, [fileAudio, request.stream]);
-  const fileTracksText = useMemo(() => {
-    if (!fileAudio || fileAudio.tracks.length === 0) return null;
-    const names = fileAudio.tracks.map((track, index) => {
-      const name = track.language ? languageName(track.language) : 'Idioma não informado';
-      const silent = !canDecode(track.codec, browserCapabilities());
-      return index === 0 ? `${name} (é o que toca${silent ? ', sem som neste navegador' : ''})` : name;
-    });
-    return `Áudio deste arquivo: ${names.join(', ')}.`;
-  }, [fileAudio]);
-  const [languageNotice, setLanguageNotice] = useState<string | null>(null);
-  useEffect(() => {
-    if (!languageNotice) return;
-    const timer = window.setTimeout(() => setLanguageNotice(null), 7_000);
-    return () => window.clearTimeout(timer);
-  }, [languageNotice]);
-  /** Finds a source whose first audio track is the language asked for, and audible here. */
-  const switchLanguage = async (wantPortuguese: boolean) => {
-    const others = sources.filter((source) => source.key !== currentSourceKey).slice(0, 10);
-    if (others.length === 0) return;
-    setLanguageNotice(wantPortuguese ? 'Procurando uma fonte com áudio em português…' : 'Procurando uma fonte no idioma original…');
-    const capabilities = browserCapabilities();
-    const probes = await Promise.all(others.map((source) => probeStream(source.stream)));
-    const matches = (source: PlaybackCandidate, index: number) => {
-      const played = probes[index] ? playedTrack(probes[index]!) : null;
-      if (played) return canDecode(played.codec, capabilities) && (played.language === 'pt') === wantPortuguese;
-      const insights = streamInsights(source.stream);
-      // Unknown header: only a single-language release can be trusted.
-      return !insights.multiAudio && hasPortugueseAudio(insights) === wantPortuguese && audioTier(source.stream, null, capabilities) < 2;
-    };
-    const found = others.find(matches);
-    if (!found) {
-      setLanguageNotice(
-        wantPortuguese
-          ? 'Nenhuma fonte toca o áudio em português neste navegador (o navegador só toca a primeira faixa do arquivo). No app MW Play você escolhe a faixa.'
-          : 'Nenhuma fonte toca o idioma original neste navegador.',
-      );
-      return;
-    }
-    setLanguageNotice(null);
-    const position = video.current?.currentTime ?? 0;
-    switchPositionMs = position > 0 ? position * 1000 : null;
-    onPickSource(found);
-  };
+  const streamSaysPortuguese = useMemo(() => hasPortugueseAudio(streamInsights(request.stream)), [request.stream]);
+  // Browsers list no audio tracks for MP4/MKV files (only Safari and HLS do): the language is
+  // then chosen by switching to the best source with that audio, dubbed or original.
+  const audioLanguages = useMemo(() => {
+    const portuguese = sources.filter((source) => hasPortugueseAudio(streamInsights(source.stream)));
+    const original = sources.filter((source) => !hasPortugueseAudio(streamInsights(source.stream)));
+    const best = (group: PlaybackCandidate[]) => group.find((source) => source.key === currentSourceKey) ?? group[0] ?? null;
+    return [
+      { id: 'pt', label: 'Português (dublado)', source: best(portuguese) },
+      { id: 'original', label: 'Idioma original', source: best(original) },
+    ];
+  }, [sources, currentSourceKey]);
   const selectedAudio = audioTracks.find((track) => track.selected) ?? null;
   const audioIsPortuguese = selectedAudio ? languageBase(selectedAudio.language) === 'pt' : audioTracks.length === 0 && streamSaysPortuguese;
   const autoSubtitleDone = useRef(false);
@@ -1243,25 +1191,18 @@ function PlayerView({
         />
       )}
 
-      {languageNotice && (
-        <div className="player__notice" role="status">
-          {languageNotice}
-        </div>
-      )}
-
       {menu === 'audio' && (
         <AudioPanel
           tracks={audioTracks}
-          languages={[
-            { id: 'pt', label: 'Português (dublado)', available: sources.length > 1 },
-            { id: 'original', label: 'Idioma original', available: sources.length > 1 },
-          ]}
-          currentLanguage={streamSaysPortuguese ? 'pt' : fileAudio ? 'original' : null}
-          fileTracks={fileTracksText}
+          languages={audioLanguages.map(({ id, label, source }) => ({ id, label, available: source !== null }))}
+          currentLanguage={streamSaysPortuguese ? 'pt' : 'original'}
           onLanguage={(id) => {
             setMenu(null);
-            if ((id === 'pt') === streamSaysPortuguese && (fileAudio || id === 'pt')) return;
-            void switchLanguage(id === 'pt');
+            const choice = audioLanguages.find((language) => language.id === id);
+            if (!choice?.source || choice.source.key === currentSourceKey) return;
+            const position = video.current?.currentTime ?? 0;
+            switchPositionMs = position > 0 ? position * 1000 : null;
+            onPickSource(choice.source);
           }}
           onClose={() => setMenu(null)}
           onSelect={(track) => {
