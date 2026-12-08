@@ -38,3 +38,5 @@ export const TvIcon = base('M3 7h18v12H3zM8 3l4 4 4-4M10.5 10.5v5l4-2.5z');
 export const SkipIntroIcon = base('M5 5l9 7-9 7zM18 5v14');
 export const NextIcon = base('M5 5l9 7-9 7zM18 5v14');
 export const LogoutIcon = base('M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11');
+export const SwapIcon = base('M4 8h14l-4-4M20 16H6l4 4');
+export const TrashIcon = base('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6');

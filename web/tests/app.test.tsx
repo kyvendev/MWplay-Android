@@ -95,18 +95,20 @@ describe('details and sources', () => {
     // Same meta already loaded: no reload.
     expect(loadActions(fake)).not.toContain('MetaDetails');
 
-    const torrent = screen.getByText('Teste torrent').closest('button')!;
-    expect((torrent as HTMLButtonElement).disabled).toBe(true);
-    expect(torrent.textContent).toContain('Disponível apenas no app MW Play');
-    // HTTP sources flagged notWebReady by their addon play fine in browsers: no warning, not blocked.
-    const http = screen.getByText('Teste HLS').closest('button')!;
+    // Sources stay behind "Escolher fonte", named MW Server N, with no addon names or descriptions.
+    expect(screen.queryByText('MW Server 1')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Escolher fonte' }));
+    expect(screen.queryByText('Teste HLS')).toBeNull();
+    expect(screen.queryByText('Stream público de teste')).toBeNull();
+    // HTTP sources flagged notWebReady by their addon play fine in browsers: listed first, not blocked.
+    const http = screen.getByText('MW Server 1').closest('button')!;
     expect((http as HTMLButtonElement).disabled).toBe(false);
     expect(http.textContent).not.toContain('Pode não reproduzir');
-    // Playable sources are listed before blocked ones.
-    const titles = screen.getAllByRole('button').map((button) => button.textContent ?? '');
-    expect(titles.findIndex((text) => text.includes('Teste HLS'))).toBeLessThan(titles.findIndex((text) => text.includes('Teste torrent')));
+    const torrent = screen.getByText('Disponível apenas no app MW Play').closest('button')!;
+    expect((torrent as HTMLButtonElement).disabled).toBe(true);
+    expect(torrent.textContent).not.toContain('Teste torrent');
 
-    fireEvent.click(screen.getByText('Teste HLS').closest('button')!);
+    fireEvent.click(http);
     await waitFor(() => expect(window.location.hash).toBe('#/player'));
     expect(getPlaybackRequest()).toMatchObject({
       stream: { url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },

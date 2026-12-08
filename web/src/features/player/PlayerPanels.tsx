@@ -18,6 +18,8 @@ import {
 import { FAILOVER_MESSAGES } from '../../shared/sourceFailover';
 import type { CastOptions, MirrorGuide } from './screenMirror';
 import type { TrackOption } from './videoEngine';
+import type { PlaybackCandidate } from './playbackRequest';
+import { StreamBadges } from '../../components/StreamBadges';
 
 const CUE_POLL_MS = 100;
 
@@ -351,6 +353,50 @@ export function CastPanel({
         </button>
       </div>
       {!options.picker && !options.androidApps && <p className="settings__hint">Esta fonte só toca dentro do MW Play; use o espelhamento da tela.</p>}
+    </Modal>
+  );
+}
+
+/** "Fontes": every source of the title, best first; the best one is already chosen automatically. */
+export function SourcesPanel({
+  sources,
+  currentKey,
+  onSelect,
+  onClose,
+}: {
+  sources: PlaybackCandidate[];
+  currentKey: string | null;
+  onSelect: (source: PlaybackCandidate) => void;
+  onClose: () => void;
+}) {
+  return (
+    <Modal title="Fontes" onClose={onClose} wide>
+      <p className="settings__hint">A melhor fonte já é escolhida sozinha. Escolha outra só se quiser.</p>
+      <div role="radiogroup" className="list">
+        {sources.map((source) => (
+          <button
+            key={source.key}
+            type="button"
+            role="radio"
+            aria-checked={source.key === currentKey}
+            className="row-card focusable"
+            onClick={() => onSelect(source)}
+          >
+            <span className="row-card__text">
+              <span className="row-card__title">
+                {source.key === currentKey ? '▶ ' : ''}
+                {source.label ?? 'Fonte'}
+              </span>
+              <StreamBadges stream={source.stream} />
+            </span>
+          </button>
+        ))}
+      </div>
+      <div className="state__actions">
+        <button type="button" className="button focusable" onClick={onClose}>
+          Fechar
+        </button>
+      </div>
     </Modal>
   );
 }

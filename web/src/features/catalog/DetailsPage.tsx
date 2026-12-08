@@ -1,14 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../../app/router';
 import { useBackHandler } from '../../app/back';
 import { BackIcon, CheckIcon, PlayIcon, PlusIcon } from '../../components/icons';
+import { Modal } from '../../components/Modal';
+import { Poster, Shelf } from '../../components/Poster';
+import { StreamBadges } from '../../components/StreamBadges';
 import { EmptyState, ErrorState, LoadingState, Spinner } from '../../components/States';
 import { useCore, useCoreState } from '../../services/stremio/CoreProvider';
-import { episodeLabel, metaLinks, streamKind, streamLabel } from '../../services/stremio/streams';
+import { episodeLabel, metaLinks, streamKind } from '../../services/stremio/streams';
 import type { MetaItem, MetaItemPreview, Stream, StreamsGroup, Video } from '../../services/stremio/types';
 import { genreName } from '../../shared/contentLabels';
+import { loadSimilar } from '../../shared/similarTitles';
+import { parseRuntimeMinutes, streamInsights } from '../../shared/streamRanking';
 import { pickRemembered, recallStream, rememberStream, selectionOf } from '../../shared/streamMemory';
-import { candidatesFrom, playableInBrowser, setPlaybackRequest } from '../player/playbackRequest';
+import { candidatesFrom, playableInBrowser, rankCandidates, setPlaybackRequest, type PlaybackCandidate } from '../player/playbackRequest';
 
 interface Props {
   type: string;
@@ -16,17 +21,24 @@ interface Props {
   videoId: string | null;
   /** From Continuar assistindo: play the remembered server as soon as its stream arrives. */
   resume?: boolean;
+  /** Find the best source and play it, without the list of sources. */
+  autoplay?: boolean;
 }
 
-export function DetailsPage({ type, id, videoId, resume = false }: Props) {
+/** Longest wait for slow addons before playing the best source found so far. */
+const AUTOPLAY_WAIT_MS = 12_000;
+
+/** "Escolher outra fonte" in the player: the next details screen opens with the list shown. */
+let showSourcesNext = false;
+export function requestSourceList() {
+  showSourcesNext = true;
+}
+
+export function DetailsPage({ type, id, videoId, resume = false, autoplay = false }: Props) {
   const { core } = useCore();
   const details = useCoreState('meta_details');
   const server = useCoreState('streaming_server');
-
-  useBackHandler(() => {
-    window.history.length > 1 ? window.history.back() : navigate({ name: 'home' });
-    return true;
-  });
+  const ctx = useCoreState('ctx');
 
   // One load per title/episode; revisiting the same route reuses the core's state.
   useEffect(() => {
@@ -39,20 +51,88 @@ export function DetailsPage({ type, id, videoId, resume = false }: Props) {
   }, [core, type, id, videoId, details === null]);
 
   const [resumeDone, setResumeDone] = useState(false);
+  const [showSources, setShowSources] = useState(() => {
+    const value = showSourcesNext;
+    showSourcesNext = false;
+    return value;
+  });
+  /** The automatic search for the best source: which video it is for, while it runs. */
+  const [auto, setAuto] = useState<{ videoId: string | null; startedAt: number } | null>(autoplay ? { videoId, startedAt: Date.now() } : null);
+  const [autoFailure, setAutoFailure] = useState<string | null>(null);
   const metaContent = details?.metaItem?.content;
   const meta: MetaItem | null = metaContent?.type === 'Ready' ? metaContent.content : null;
   const isCurrent = details?.selected?.metaPath.id === id;
 
-  // Resume: once streams load, play the remembered source/server; otherwise show the list.
+  useBackHandler(() => {
+    if (auto) {
+      setAuto(null);
+      return true;
+    }
+    window.history.length > 1 ? window.history.back() : navigate({ name: 'home' });
+    return true;
+  });
+
+  // An episode picked with "play" (route flag) starts its own search. The flag is then dropped
+  // from the address, so going back to this screen later does not play again by itself.
+  useEffect(() => {
+    if (!autoplay) return;
+    setAutoFailure(null);
+    setAuto({ videoId, startedAt: Date.now() });
+    navigate({ name: 'detail', type, id, videoId }, { replace: true });
+  }, [autoplay, videoId, type, id]);
+
+  const torrentsAvailable = Boolean(server?.baseUrl) && server?.settings.type === 'Ready';
   const expectedStreamId = videoId ?? (type === 'movie' ? id : null);
   const streamsForThis = details?.selected?.streamPath?.id === expectedStreamId && isCurrent ? details?.streams ?? [] : [];
+  const runtimeMinutes = parseRuntimeMinutes(meta?.runtime);
+  // Every source of this video, best first, named "MW Server N".
+  const ranked = useMemo(
+    () => (details && isCurrent ? rankCandidates(candidatesFrom(details, details.selected?.streamPath ?? null, torrentsAvailable), runtimeMinutes) : []),
+    [details, isCurrent, torrentsAvailable, runtimeMinutes],
+  );
+
+  // Resume: once streams load, play the remembered source/server; without it, the best source.
   const resumeState = useResume(resume && !resumeDone, type, id, expectedStreamId ?? id, streamsForThis);
   useEffect(() => {
     if (!resumeState || resumeDone || !meta || !details) return;
     setResumeDone(true);
     if (resumeState.kind === 'play') play(resumeState.stream, resumeState.group);
+    else setAuto({ videoId, startedAt: Date.now() });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resumeState]);
+
+  // Automatic best source: plays at once when a Torrentio source is instant (cached), otherwise
+  // when every addon answered or after AUTOPLAY_WAIT_MS with what was found.
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!auto) return;
+    const timer = window.setTimeout(() => setTick((value) => value + 1), AUTOPLAY_WAIT_MS + 50);
+    return () => window.clearTimeout(timer);
+  }, [auto]);
+  useEffect(() => {
+    if (!auto || !meta || !details || auto.videoId !== videoId) return;
+    if (details.selected?.streamPath?.id !== expectedStreamId) return;
+    const groups = streamsForThis;
+    const settled = groups.length > 0 && groups.every((group) => group.content.type !== 'Loading');
+    const waited = Date.now() - auto.startedAt >= AUTOPLAY_WAIT_MS;
+    const playable = ranked.filter((candidate) => candidate.playable);
+    const best = playable[0];
+    const instant = best !== undefined && best.addon.toLowerCase().includes('torrentio') && streamInsights(best.stream).debridCached;
+    if (best && (instant || settled || waited)) {
+      setAuto(null);
+      playCandidate(best);
+      return;
+    }
+    if (settled) {
+      setAuto(null);
+      setAutoFailure(
+        ranked.length > 0
+          ? 'Nenhuma das fontes encontradas toca neste navegador. Escolha uma fonte ou tente no app MW Play.'
+          : 'Nenhuma fonte encontrada para este título agora. Tente novamente em instantes.',
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  });
 
   if (!details || !isCurrent || !details.metaItem || metaContent?.type === 'Loading') {
     return (
@@ -73,21 +153,22 @@ export function DetailsPage({ type, id, videoId, resume = false }: Props) {
 
   const links = metaLinks(meta);
   const isSeries = meta.videos.length > 0 && type !== 'movie';
-  const torrentsAvailable = Boolean(server?.baseUrl) && server?.settings.type === 'Ready';
+  const selectedVideo = isSeries ? meta.videos.find((video) => video.id === details.selected?.streamPath?.id) ?? null : null;
+  const canWatch = !isSeries || selectedVideo !== null;
 
-  function play(stream: Stream, group: StreamsGroup) {
+  function playCandidate(candidate: PlaybackCandidate) {
     if (!details || !meta) return;
     const streamPath = details.selected?.streamPath ?? null;
     const video = meta.videos.find((item) => item.id === streamPath?.id);
-    if (group.addon.transportUrl) rememberStream(type, id, streamPath?.id ?? id, selectionOf(stream, group.addon.transportUrl));
-    // Every stream of the title, for the automatic switch when the chosen one does not start.
-    const alternatives = candidatesFrom(details, streamPath, torrentsAvailable);
+    const transportUrl = candidate.streamRequest?.base;
+    if (transportUrl) rememberStream(type, id, streamPath?.id ?? id, selectionOf(candidate.stream, transportUrl));
     setPlaybackRequest({
-      candidate: alternatives.find((candidate) => candidate.stream === stream),
-      alternatives,
+      candidate,
+      // Every stream of the title, best first, for the automatic switch when one does not start.
+      alternatives: ranked,
       torrentsAvailable,
-      stream,
-      streamRequest: streamPath && group.addon.transportUrl ? { base: group.addon.transportUrl, path: streamPath } : null,
+      stream: candidate.stream,
+      streamRequest: candidate.streamRequest,
       metaRequest: details.metaItem?.addon.transportUrl && details.selected ? { base: details.metaItem.addon.transportUrl, path: details.selected.metaPath } : null,
       title: meta.name,
       subtitle: video ? [episodeLabel(video.season, video.episode), video.title].filter(Boolean).join(' — ') : null,
@@ -96,6 +177,29 @@ export function DetailsPage({ type, id, videoId, resume = false }: Props) {
     });
     navigate({ name: 'player' });
   }
+
+  function play(stream: Stream, group: StreamsGroup) {
+    const candidate = ranked.find((item) => item.stream === stream);
+    if (candidate) playCandidate(candidate);
+    else if (group.addon.transportUrl && details?.selected?.streamPath) {
+      playCandidate({
+        key: `${group.addon.transportUrl}|manual`,
+        addon: group.addon.manifest.name,
+        stream,
+        streamRequest: { base: group.addon.transportUrl, path: details.selected.streamPath },
+        playable: playableInBrowser(stream, torrentsAvailable),
+        order: 0,
+      });
+    }
+  }
+
+  const watch = () => {
+    setAutoFailure(null);
+    setAuto({ videoId, startedAt: Date.now() });
+  };
+  const watchLabel = selectedVideo
+    ? `Assistir T${selectedVideo.season ?? 0} · E${selectedVideo.episode ?? ''}`
+    : 'Assistir';
 
   return (
     <main className="details">
@@ -115,21 +219,85 @@ export function DetailsPage({ type, id, videoId, resume = false }: Props) {
         {links.genres.length > 0 && <div className="settings__hint">{links.genres.slice(0, 4).map(genreName).join('  ·  ')}</div>}
         {meta.description && <p className="details__description">{meta.description}</p>}
         <div className="details__actions">
+          {canWatch && (
+            <button type="button" className="button button--primary focusable" onClick={watch}>
+              <PlayIcon /> {watchLabel}
+            </button>
+          )}
           <LibraryButton meta={meta} />
         </div>
         {links.cast.length > 0 && <p className="settings__hint">Elenco: {links.cast.slice(0, 5).join(', ')}</p>}
 
-        {isSeries && <Episodes videos={meta.videos} selectedVideoId={details.selected?.streamPath?.id ?? null} onSelect={(video) => navigate({ name: 'detail', type, id, videoId: video.id }, { replace: true })} />}
+        {isSeries && (
+          <Episodes
+            videos={meta.videos}
+            selectedVideoId={details.selected?.streamPath?.id ?? null}
+            onSelect={(video) => navigate({ name: 'detail', type, id, videoId: video.id, autoplay: true }, { replace: true })}
+          />
+        )}
 
         {resume && !resumeDone && (
           <div className="settings__hint" style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', margin: '0.75rem 0' }}>
             <Spinner /> Retomando no último servidor…
           </div>
         )}
-        {(!isSeries || details.selected?.streamPath) && (
-          <Streams groups={details.streams} torrentsAvailable={torrentsAvailable} onPlay={play} episode={isSeries ? meta.videos.find((video) => video.id === details.selected?.streamPath?.id) ?? null : null} />
+        {canWatch && (
+          <section aria-label="Fontes" className="details__sources">
+            <button type="button" className="pill-button focusable" aria-expanded={showSources} onClick={() => setShowSources((value) => !value)}>
+              {showSources ? 'Ocultar fontes' : 'Escolher fonte'}
+            </button>
+            {showSources && <Streams groups={streamsForThis} ranked={ranked} torrentsAvailable={torrentsAvailable} onPlay={play} episode={selectedVideo} />}
+          </section>
         )}
+
+        <SimilarTitles meta={meta} type={type} addons={ctx?.profile.addons ?? null} genres={links.genres} />
       </div>
+
+      {auto && (
+        <Modal title="Procurando a melhor fonte…" onClose={() => setAuto(null)}>
+          <div className="settings__hint" style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+            <Spinner /> {selectedVideo ? episodeLabel(selectedVideo.season, selectedVideo.episode) ?? meta.name : meta.name}
+          </div>
+          <div className="state__actions">
+            <button type="button" className="button focusable" onClick={() => setAuto(null)}>
+              Cancelar
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {autoFailure && (
+        <Modal title="Não foi possível reproduzir" onClose={() => setAutoFailure(null)}>
+          <p className="settings__hint">{autoFailure}</p>
+          <div className="state__actions">
+            <button
+              type="button"
+              className="button button--primary focusable"
+              onClick={() => {
+                core.loadMetaDetails(type, id, videoId);
+                watch();
+              }}
+            >
+              Tentar novamente
+            </button>
+            {ranked.length > 0 && (
+              <button
+                type="button"
+                className="button focusable"
+                onClick={() => {
+                  setAutoFailure(null);
+                  setShowSources(true);
+                }}
+              >
+                Escolher fonte
+              </button>
+            )}
+            <button type="button" className="button focusable" onClick={() => setAutoFailure(null)}>
+              Fechar
+            </button>
+          </div>
+        </Modal>
+      )}
     </main>
   );
 }
@@ -158,6 +326,34 @@ function LibraryButton({ meta }: { meta: MetaItem }) {
     <button type="button" className="button focusable" onClick={() => core.addToLibrary(preview)}>
       <PlusIcon /> Minha lista
     </button>
+  );
+}
+
+/** "Semelhantes": same type and genres, from an installed catalog (Cinemeta "Popular" when there). */
+function SimilarTitles({ meta, type, addons, genres }: { meta: MetaItem; type: string; addons: { manifest: unknown; transportUrl: string }[] | null; genres: string[] }) {
+  const [titles, setTitles] = useState<MetaItemPreview[]>([]);
+  const genresKey = genres.join('|');
+  const requested = useRef<string | null>(null);
+  useEffect(() => {
+    if (!addons || addons.length === 0 || !genresKey) return;
+    const key = `${type}:${meta.id}`;
+    if (requested.current === key) return;
+    requested.current = key;
+    let active = true;
+    setTitles([]);
+    loadSimilar(addons, type, meta.id, genresKey.split('|')).then((found) => active && setTitles(found));
+    return () => {
+      active = false;
+      requested.current = null;
+    };
+  }, [addons, genresKey, meta.id, type]);
+  if (titles.length === 0) return null;
+  return (
+    <Shelf title="Semelhantes">
+      {titles.map((item) => (
+        <Poster key={`${item.type}:${item.id}`} name={item.name} poster={item.poster} shape={item.posterShape} onSelect={() => navigate({ name: 'detail', type: item.type, id: item.id, videoId: null })} />
+      ))}
+    </Shelf>
   );
 }
 
@@ -201,37 +397,38 @@ function Episodes({ videos, selectedVideoId, onSelect }: { videos: Video[]; sele
   );
 }
 
+/**
+ * Every source, best first, shown as "MW Server N" with its labels (resolution, Portuguese,
+ * Multiaudio, Instantâneo…); addon names, file names and release details stay hidden.
+ */
 function Streams({
   groups,
+  ranked,
   torrentsAvailable,
   onPlay,
   episode,
 }: {
   groups: StreamsGroup[];
+  ranked: PlaybackCandidate[];
   torrentsAvailable: boolean;
   onPlay: (stream: Stream, group: StreamsGroup) => void;
   episode: Video | null;
 }) {
   const loading = groups.some((group) => group.content.type === 'Loading');
-  const playableHere = (stream: Stream) => streamKind(stream) === 'external' || playableInBrowser(stream, torrentsAvailable);
-  // Addon order is kept, but sources this browser can play come before the ones it cannot.
-  const ready = groups
-    .flatMap((group) => (group.content.type === 'Ready' ? group.content.content.map((stream) => ({ stream, group })) : []))
-    .map((entry, index) => ({ ...entry, index, playable: playableHere(entry.stream) }))
-    .sort((a, b) => Number(b.playable) - Number(a.playable) || a.index - b.index);
+  const groupOf = (stream: Stream) => groups.find((group) => group.content.type === 'Ready' && group.content.content.includes(stream));
   return (
-    <section aria-label="Fontes">
+    <>
       <h2 className="section-label">{episode ? `Fontes · ${episodeLabel(episode.season, episode.episode) ?? episode.title}` : 'Fontes'}</h2>
       {loading && (
         <div className="settings__hint" style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', margin: '0.5rem 0' }}>
           <Spinner /> Buscando fontes…
         </div>
       )}
-      {!loading && ready.length === 0 && <EmptyState>Nenhuma fonte encontrada para este título.</EmptyState>}
+      {!loading && ranked.length === 0 && <EmptyState>Nenhuma fonte encontrada para este título.</EmptyState>}
       <div className="list">
-        {ready.map(({ stream, group }, index) => {
+        {ranked.map((candidate) => {
+          const { stream } = candidate;
           const kind = streamKind(stream);
-          const label = streamLabel(stream);
           const blocked = kind === 'unsupported' || ((kind === 'torrent' || kind === 'youtube') && !torrentsAvailable);
           const note =
             kind === 'torrent' || kind === 'youtube'
@@ -245,7 +442,7 @@ function Streams({
                   : null;
           return (
             <button
-              key={`${group.addon.manifest.id}:${index}`}
+              key={candidate.key}
               type="button"
               className="row-card focusable"
               disabled={blocked}
@@ -256,24 +453,23 @@ function Streams({
                   if (href) window.open(href, '_blank', 'noopener,noreferrer');
                   return;
                 }
-                onPlay(stream, group);
+                const group = groupOf(stream);
+                if (group) onPlay(stream, group);
               }}
             >
               <span className="play-dot" aria-hidden="true">
                 <PlayIcon width={18} height={18} />
               </span>
               <span className="row-card__text">
-                <span className="row-card__title">
-                  {label.title}
-                </span>
-                {label.detail && <span className="row-card__detail">{label.detail}</span>}
+                <span className="row-card__title">{candidate.label}</span>
+                <StreamBadges stream={stream} />
                 {note && <span className="row-card__detail" style={{ color: 'var(--warning)' }}>{note}</span>}
               </span>
             </button>
           );
         })}
       </div>
-    </section>
+    </>
   );
 }
 
@@ -281,8 +477,7 @@ type ResumeState = { kind: 'play'; stream: Stream; group: StreamsGroup } | { kin
 
 /**
  * Watches the streams of the title being resumed and decides once: the remembered source (or, for
- * a new episode, the same server) when it appears, or the normal list when every addon answered
- * without it.
+ * a new episode, the same server) when it appears; otherwise ('list') the best source is searched.
  */
 function useResume(active: boolean, type: string, id: string, videoId: string, groups: StreamsGroup[]): ResumeState | null {
   return useMemo(() => {

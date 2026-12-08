@@ -156,13 +156,13 @@ function videoIdOf(item: ContinueItem): string | null {
 }
 
 /**
- * A tap resumes on the server used last time (for a new episode, the same server as before); the
- * server list only shows when nothing is remembered or that server no longer has the video.
+ * A tap resumes on the server used last time (for a new episode, the same server as before);
+ * when nothing is remembered, the best source is found and played (no list of sources).
  */
 function resumeItem(item: ContinueItem) {
   const videoId = videoIdOf(item);
   const memory = recallStream(item.type, item._id, videoId ?? item._id);
-  navigate({ name: 'detail', type: item.type, id: item._id, videoId, resume: memory !== null });
+  navigate({ name: 'detail', type: item.type, id: item._id, videoId, ...(memory !== null ? { resume: true } : { autoplay: true }) });
 }
 
 function findHero(contents: (import('../../services/stremio/types').Loadable<MetaItemPreview[], string> | null)[]): MetaItemPreview | null {

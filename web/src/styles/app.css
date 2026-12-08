@@ -1056,3 +1056,83 @@ html[data-ui='tv'] .home-logo {
   user-select: none;
   -webkit-user-select: none;
 }
+
+/* ---------- Stream badges, sources, library management ---------- */
+
+.stream-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.35rem;
+}
+
+.stream-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.55rem;
+  border-radius: var(--radius-pill);
+  background: #3b3f55;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.stream-badge--portuguese { background: #1f6f4a; }
+.stream-badge--subtitles { background: #2e4d7a; }
+.stream-badge--multi { background: #4a3a78; }
+.stream-badge--hdr { background: #55402a; }
+.stream-badge--instant { background: #6b4f12; }
+.stream-badge--unavailable { background: #5a2b2b; }
+
+.details__sources {
+  margin-top: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.button--danger {
+  background: #8f2d2d;
+  border-color: transparent;
+}
+
+.library-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.library-actions__busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.library-actions__note {
+  margin: 0;
+  padding: 0 var(--gutter);
+  opacity: 0.8;
+}
+
+.library-actions__note--warning {
+  color: #ffb4a8;
+  opacity: 1;
+}
+
+.modal .library-actions__note {
+  padding: 0;
+}
+
+.library-actions__buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+}
+
+.poster-grid--managing .poster {
+  outline: 2px dashed rgba(255, 140, 120, 0.6);
+  outline-offset: 2px;
+}

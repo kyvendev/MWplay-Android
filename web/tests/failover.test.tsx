@@ -177,7 +177,7 @@ describe('player with automatic source switch', () => {
     await act(async () => vi.advanceTimersByTime(1_000));
     expect(loads(fake)).toEqual([first.stream.url, second.stream.url]);
     expect(getPlaybackRequest()?.stream).toBe(second.stream);
-    expect(document.querySelector('.player__notice')?.textContent).toBe('Torrentio não iniciou em 30 s. Tentando FrostStream…');
+    expect(document.querySelector('.player__notice')?.textContent).toBe('MW Server 1 não iniciou em 30 s. Tentando MW Server 2…');
     expect(live()).toHaveLength(1);
   });
 
@@ -241,7 +241,7 @@ describe('player with automatic source switch', () => {
     await act(async () => {});
     await act(async () => vi.advanceTimersByTime(10_000));
     expect(loads(fake)).toEqual([first.stream.url, second.stream.url]);
-    expect(document.querySelector('.player__notice')?.textContent).toBe('Torrentio não iniciou em 30 s. Tentando FrostStream…');
+    expect(document.querySelector('.player__notice')?.textContent).toBe('MW Server 1 não iniciou em 30 s. Tentando MW Server 2…');
   });
 
   it('closing the player cancels the switch', async () => {

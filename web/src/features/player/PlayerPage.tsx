@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../../app/router';
 import { useBackHandler } from '../../app/back';
-import { AspectIcon, AudioIcon, BackIcon, CastIcon, ForwardIcon, FullscreenIcon, MuteIcon, NextIcon, PauseIcon, PlayIcon, RewindIcon, SpeedIcon, SubtitlesIcon, VolumeIcon } from '../../components/icons';
+import { AspectIcon, AudioIcon, BackIcon, CastIcon, ForwardIcon, FullscreenIcon, MuteIcon, NextIcon, PauseIcon, PlayIcon, RewindIcon, SpeedIcon, SubtitlesIcon, SwapIcon, VolumeIcon } from '../../components/icons';
 import { Spinner } from '../../components/States';
 import { useCore, useCoreState } from '../../services/stremio/CoreProvider';
 import { srtToVtt, streamKind } from '../../services/stremio/streams';
 import type { Player, Stream, StreamState, Subtitles } from '../../services/stremio/types';
 import { PROGRESS_REPORT_INTERVAL_MS } from '../../shared/config';
-import { candidatesFrom, getPlaybackRequest, setPlaybackRequest, type PlaybackCandidate, type PlaybackRequest } from './playbackRequest';
-import { FAILOVER_MESSAGES, PlaybackStartDetector, readFailoverConfig, SourceFailoverSession } from '../../shared/sourceFailover';
+import { browserCapabilities, candidateName, candidatesFrom, getPlaybackRequest, setPlaybackRequest, type PlaybackCandidate, type PlaybackRequest } from './playbackRequest';
+import { FAILOVER_MESSAGES, PlaybackStartDetector, RANKED_MAX_ATTEMPTS, readFailoverConfig, SourceFailoverSession } from '../../shared/sourceFailover';
+import { hasPortugueseAudio, PT_BR, rankStreams, serverName, streamInsights } from '../../shared/streamRanking';
 import { findNext, focusElement, type Direction } from '../tv/spatialNav';
-import { AudioPanel, CastPanel, FailoverPanel, MirrorPanel, SkipIntroButton, SubtitleOverlay, SubtitlesPanel } from './PlayerPanels';
+import { requestSourceList } from '../catalog/DetailsPage';
+import { AudioPanel, CastPanel, FailoverPanel, MirrorPanel, SkipIntroButton, SourcesPanel, SubtitleOverlay, SubtitlesPanel } from './PlayerPanels';
 import { androidIntentUrl, castOptions, detectMirrorPlatform, mirrorGuides, startMirroring, WEB_VIDEO_CASTER_PACKAGE, type MirrorVideo } from './screenMirror';
 import { dropLegacyManualMarks, episodeRef, findIntro, IntroSkipTracker, useIntroSettings, type IntroDecision, type IntroInterval } from './introSkip';
 import {
   ASPECT_MODES,
   formatSpeed,
+  languageBase,
   meaningfulTrackName,
   nextSpeed,
   normalizeLanguage,
@@ -39,16 +42,14 @@ export function PlayerPage() {
   return request ? <FailoverPlayer initial={request} /> : null;
 }
 
-/** Ranking inside one addon: sources this browser can play first, then the addon's own order. */
-const byPlayableThenOrder = (a: PlaybackCandidate, b: PlaybackCandidate) => Number(b.playable) - Number(a.playable) || a.order - b.order;
-
 /**
  * Runs the automatic source switch around the player. Each attempt mounts a fresh
  * <PlayerView> (key), so the previous engine is destroyed before the next one starts and two
  * players never run together.
  */
 function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
-  const config = useMemo(readFailoverConfig, []);
+  // Best source first, then the next best ones (any addon), up to RANKED_MAX_ATTEMPTS.
+  const config = useMemo(() => ({ ...readFailoverConfig(), ranked: true, maxAttempts: RANKED_MAX_ATTEMPTS }), []);
   // Live streams of the video: "Continuar assistindo" may start before FrostStream or BestCine answer.
   // Kept in a ref: addon answers must not restart the 30 s clock.
   const liveDetails = useCoreState('meta_details');
@@ -84,6 +85,33 @@ function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
     };
   }, [beginSession]);
 
+  /**
+   * Every source of the title, best first and named "MW Server N" (the names given on the details
+   * screen are kept); sources from addons that answered later get the next numbers.
+   */
+  const rankSources = useCallback((): PlaybackCandidate[] => {
+    const live = candidatesFrom(details.current, initial.streamRequest?.path ?? null, initial.torrentsAvailable ?? false);
+    const known = initial.alternatives ?? [];
+    const seen = new Set<string>();
+    // The same stream may come back from the core under another key: one entry per stream.
+    const identity = (item: PlaybackCandidate) => item.stream.url ?? (item.stream.infoHash ? `${item.stream.infoHash}:${item.stream.fileIdx ?? ''}` : null);
+    const merged = [...known, ...live].filter((item) => {
+      const id = identity(item);
+      if (seen.has(item.key) || (id !== null && seen.has(id))) return false;
+      seen.add(item.key);
+      if (id !== null) seen.add(id);
+      return true;
+    });
+    const labels = new Map(known.filter((item) => item.label).map((item) => [item.key, item.label!] as const));
+    let nextNumber = labels.size;
+    return rankStreams(merged, browserCapabilities()).map((item) => ({ ...item, label: labels.get(item.key) ?? serverName(nextNumber++) }));
+  }, [initial]);
+  const sources = useMemo(() => rankSources().filter((item) => item.playable), [rankSources, liveDetails]);
+  const nameOf = useCallback(
+    (candidate: PlaybackCandidate) => candidate.label ?? rankSources().find((item) => item.key === candidate.key)?.label ?? candidateName(candidate),
+    [rankSources],
+  );
+
   const log = () => {
     const attempts = session.current?.attempts ?? [];
     if (attempts.length) console.info('[MW Play] troca de fonte', attempts[attempts.length - 1]);
@@ -95,10 +123,9 @@ function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
       if (!current?.isWaiting) return;
       window.clearTimeout(timer.current);
       const failed = current.current!;
-      const live = candidatesFrom(details.current, initial.streamRequest?.path ?? null, initial.torrentsAvailable ?? false);
-      const seen = new Set<string>();
-      const candidates = [...live, ...(initial.alternatives ?? [])].filter((item) => item.playable && !seen.has(item.key) && Boolean(seen.add(item.key)));
-      const next = current.onFailed(outcome, reason, candidates, byPlayableThenOrder);
+      const candidates = rankSources().filter((item) => item.playable);
+      const position = new Map(candidates.map((item, index) => [item.key, index] as const));
+      const next = current.onFailed(outcome, reason, candidates, (a, b) => (position.get(a.key) ?? 0) - (position.get(b.key) ?? 0));
       log();
       if (!next) {
         // A definitive failure already stopped the player; a slow last source keeps loading in
@@ -106,12 +133,12 @@ function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
         setAllFailed(true);
         return;
       }
-      showNotice(FAILOVER_MESSAGES.switching(failed.addon, outcome, next.addon, config.startTimeoutMs));
+      showNotice(FAILOVER_MESSAGES.switching(nameOf(failed), outcome, nameOf(next), config.startTimeoutMs));
       const request: PlaybackRequest = { ...initial, stream: next.stream, streamRequest: next.streamRequest, candidate: next };
       setPlaybackRequest(request);
       setAttempt((value) => ({ request, index: value.index + 1 }));
     },
-    [config.startTimeoutMs, initial, showNotice],
+    [config.startTimeoutMs, initial, nameOf, rankSources, showNotice],
   );
 
   // The 30 s clock covers preparing, opening and buffering, until the video really plays.
@@ -127,8 +154,8 @@ function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
     window.clearTimeout(timer.current);
     log();
     setAllFailed(false);
-    showNotice(current.attempts.length > 1 ? FAILOVER_MESSAGES.switched(current.current!.addon) : null);
-  }, [showNotice]);
+    showNotice(current.attempts.length > 1 ? FAILOVER_MESSAGES.switched(nameOf(current.current!)) : null);
+  }, [nameOf, showNotice]);
 
   const onFailed = useCallback((reason: string) => fail('failed', reason), [fail]);
 
@@ -142,12 +169,33 @@ function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
 
   const chooseAnother = () => {
     const back = initial.returnTo;
+    requestSourceList();
     navigate({ name: 'detail', type: back.type, id: back.id, videoId: back.videoId }, { replace: true });
+  };
+
+  // "Fontes" in the player: the chosen source plays now; if it does not start, the next best follow.
+  const pickSource = (candidate: PlaybackCandidate) => {
+    setAllFailed(false);
+    showNotice(null);
+    session.current?.cancel();
+    session.current = config.enabled ? new SourceFailoverSession<PlaybackCandidate>(config, (item) => item.key, (item) => item.addon) : null;
+    session.current?.begin(candidate);
+    const request: PlaybackRequest = { ...initial, stream: candidate.stream, streamRequest: candidate.streamRequest, candidate };
+    setPlaybackRequest(request);
+    setAttempt((value) => ({ request, index: value.index + 1 }));
   };
 
   return (
     <>
-      <PlayerView key={attempt.index} request={attempt.request} onStarted={onStarted} onFailed={onFailed} />
+      <PlayerView
+        key={attempt.index}
+        request={attempt.request}
+        onStarted={onStarted}
+        onFailed={onFailed}
+        sources={sources}
+        currentSourceKey={attempt.request.candidate?.key ?? null}
+        onPickSource={pickSource}
+      />
       {notice && !allFailed && (
         <div className="player__notice" role="status">
           {notice}
@@ -183,7 +231,22 @@ function formatTime(seconds: number): string {
 
 const isIOS = typeof navigator !== 'undefined' && /iP(hone|ad|od)/.test(navigator.userAgent);
 
-function PlayerView({ request, onStarted, onFailed }: { request: PlaybackRequest; onStarted: () => void; onFailed: (reason: string) => void }) {
+function PlayerView({
+  request,
+  onStarted,
+  onFailed,
+  sources = [],
+  currentSourceKey = null,
+  onPickSource = () => undefined,
+}: {
+  request: PlaybackRequest;
+  onStarted: () => void;
+  onFailed: (reason: string) => void;
+  /** Every playable source, best first ("MW Server N"), for the "Fontes" panel. */
+  sources?: PlaybackCandidate[];
+  currentSourceKey?: string | null;
+  onPickSource?: (source: PlaybackCandidate) => void;
+}) {
   const { core } = useCore();
   const player = useCoreState('player');
   const container = useRef<HTMLDivElement>(null);
@@ -198,7 +261,7 @@ function PlayerView({ request, onStarted, onFailed }: { request: PlaybackRequest
   const [volume, setVolume] = useState(1);
   const [controls, setControls] = useState(true);
   const [error, setError] = useState<EngineError | null>(null);
-  const [menu, setMenu] = useState<'audio' | 'subtitles' | 'mirror' | 'cast' | null>(null);
+  const [menu, setMenu] = useState<'audio' | 'subtitles' | 'mirror' | 'cast' | 'sources' | null>(null);
   const [tracksVersion, setTracksVersion] = useState(0);
   const [externalSubtitle, setExternalSubtitle] = useState<{ id: string; src: string } | null>(null);
   const [subtitleError, setSubtitleError] = useState<string | null>(null);
@@ -660,26 +723,71 @@ function PlayerView({ request, onStarted, onFailed }: { request: PlaybackRequest
   // Automatic choice once playback started (embedded tracks are known by then): the subtitle saved
   // for this title, else the profile's preferred language. Retried as addon subtitles arrive, and
   // never after the user picked one.
+  // Portuguese first (as in the apps): a Portuguese dub needs no subtitles; without one, Portuguese
+  // subtitles are turned on. A choice saved for the title always wins.
+  const streamSaysPortuguese = useMemo(() => hasPortugueseAudio(streamInsights(request.stream)), [request.stream]);
+  const selectedAudio = audioTracks.find((track) => track.selected) ?? null;
+  const audioIsPortuguese = selectedAudio ? languageBase(selectedAudio.language) === 'pt' : audioTracks.length === 0 && streamSaysPortuguese;
   const autoSubtitleDone = useRef(false);
   useEffect(() => {
     if (autoSubtitleDone.current || !started || !streamState.current) return;
-    const preferred = settings?.subtitlesAutoSelect === false ? null : settings?.subtitlesLanguage;
-    const pick = pickSubtitle(subtitleOptions, streamState.current.subtitleTrack, preferred);
+    const saved = streamState.current.subtitleTrack;
+    if (saved) {
+      const pick = pickSubtitle(subtitleOptions, saved, null);
+      if (!pick) return;
+      autoSubtitleDone.current = true;
+      applySubtitle(pick, false);
+      return;
+    }
+    if (settings?.subtitlesAutoSelect === false || audioIsPortuguese) {
+      autoSubtitleDone.current = true;
+      return;
+    }
+    const pick = pickSubtitle(subtitleOptions, null, PT_BR) ?? pickSubtitle(subtitleOptions, null, settings?.subtitlesLanguage);
     if (!pick) return;
     autoSubtitleDone.current = true;
     applySubtitle(pick, false);
-  }, [applySubtitle, settings, started, subtitleOptions]);
+  }, [applySubtitle, audioIsPortuguese, settings, started, subtitleOptions]);
 
   const autoAudioDone = useRef(false);
   useEffect(() => {
     if (autoAudioDone.current || !started || !streamState.current || audioTracks.length < 2) return;
     autoAudioDone.current = true;
-    const pick = pickAudioTrack(audioTracks, streamState.current.audioTrack, settings?.audioLanguage);
+    const pick =
+      pickAudioTrack(audioTracks, streamState.current.audioTrack, null) ??
+      audioTracks.find((track) => normalizeLanguage(track.language) === PT_BR) ??
+      audioTracks.find((track) => languageBase(track.language) === 'pt') ??
+      pickAudioTrack(audioTracks, null, settings?.audioLanguage);
     if (pick && !pick.selected) {
       engine.current?.selectAudioTrack(pick.id);
       setTracksVersion((value) => value + 1);
     }
   }, [audioTracks, settings, started]);
+
+  // Says once per source when there is no Portuguese dub (and whether a Portuguese subtitle took its place).
+  const [portugueseNotice, setPortugueseNotice] = useState<string | null>(null);
+  const latestLanguages = useRef({ audioIsPortuguese, subtitleOptions, subtitleId });
+  latestLanguages.current = { audioIsPortuguese, subtitleOptions, subtitleId };
+  useEffect(() => {
+    if (!started) return;
+    let hide: number | undefined;
+    const show = window.setTimeout(() => {
+      const { audioIsPortuguese: portuguese, subtitleOptions: options, subtitleId: chosen } = latestLanguages.current;
+      if (portuguese) return;
+      const isPt = (option: SubtitleOption) => languageBase(option.language) === 'pt';
+      const message = options.some((option) => option.id === chosen && isPt(option))
+        ? 'Sem áudio em português: legenda em português ativada'
+        : options.some(isPt)
+          ? 'Sem áudio em português nesta fonte'
+          : 'Sem áudio e sem legenda em português nesta fonte';
+      setPortugueseNotice(message);
+      hide = window.setTimeout(() => setPortugueseNotice(null), 6_000);
+    }, 12_000); // addon subtitles arrive a little after the video starts
+    return () => {
+      window.clearTimeout(show);
+      window.clearTimeout(hide);
+    };
+  }, [started]);
 
   // The text track whose cues the overlay draws.
   const activeSubtitleTrack = useCallback((): TextTrack | null => {
@@ -906,6 +1014,11 @@ function PlayerView({ request, onStarted, onFailed }: { request: PlaybackRequest
               <SpeedIcon /> {formatSpeed(speed)}
             </button>
             <span className="top-bar__spacer" />
+            {sources.length > 1 && (
+              <button type="button" className="icon-button focusable" aria-label="Fontes" title="Fontes" onClick={() => setMenu('sources')}>
+                <SwapIcon />
+              </button>
+            )}
             {/* Always available, like the apps: local files and subtitle settings need no tracks. */}
             <button type="button" className="icon-button focusable" aria-label="Legendas" onClick={() => setMenu('subtitles')}>
               <SubtitlesIcon />
@@ -973,6 +1086,24 @@ function PlayerView({ request, onStarted, onFailed }: { request: PlaybackRequest
           raised={controls}
           showOkHint={!controls && document.documentElement.dataset.ui === 'tv'}
           onSkip={() => skipIntro(introDecision.skipToMs, false)}
+        />
+      )}
+
+      {portugueseNotice && !menu && (
+        <div className="player__notice" role="status">
+          {portugueseNotice}
+        </div>
+      )}
+
+      {menu === 'sources' && (
+        <SourcesPanel
+          sources={sources}
+          currentKey={currentSourceKey}
+          onClose={() => setMenu(null)}
+          onSelect={(source) => {
+            setMenu(null);
+            if (source.key !== currentSourceKey) onPickSource(source);
+          }}
         />
       )}
 

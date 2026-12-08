@@ -7,7 +7,8 @@ import { useEffect, useState } from 'react';
  *   #/tv                     TV channels
  *   #/library                Library
  *   #/search?q=...           Search
- *   #/detail/{type}/{id}     Details (optional ?video={videoId}; &resume=1 plays the last server)
+ *   #/detail/{type}/{id}     Details (optional ?video={videoId}; &resume=1 plays the last server;
+ *                            &play=1 finds the best source and plays it)
  *   #/player                 Player (playback request kept in memory)
  *   #/settings               Settings
  */
@@ -17,7 +18,7 @@ export type Route =
   | { name: 'tv' }
   | { name: 'library' }
   | { name: 'search'; query: string }
-  | { name: 'detail'; type: string; id: string; videoId: string | null; resume?: boolean }
+  | { name: 'detail'; type: string; id: string; videoId: string | null; resume?: boolean; autoplay?: boolean }
   | { name: 'player' }
   | { name: 'settings' };
 
@@ -36,7 +37,15 @@ export function parseRoute(hash: string): Route {
     case 'search':
       return { name: 'search', query: params.get('q') ?? '' };
     case 'detail':
-      if (parts[1] && parts[2]) return { name: 'detail', type: parts[1], id: parts[2], videoId: params.get('video'), ...(params.get('resume') === '1' ? { resume: true } : {}) };
+      if (parts[1] && parts[2])
+        return {
+          name: 'detail',
+          type: parts[1],
+          id: parts[2],
+          videoId: params.get('video'),
+          ...(params.get('resume') === '1' ? { resume: true } : {}),
+          ...(params.get('play') === '1' ? { autoplay: true } : {}),
+        };
       return { name: 'home' };
     case 'player':
       return { name: 'player' };
@@ -63,6 +72,7 @@ export function routeHref(route: Route): string {
       const query = new URLSearchParams();
       if (route.videoId) query.set('video', route.videoId);
       if (route.resume) query.set('resume', '1');
+      if (route.autoplay) query.set('play', '1');
       const search = query.toString();
       return `#/detail/${encodeURIComponent(route.type)}/${encodeURIComponent(route.id)}${search ? `?${search}` : ''}`;
     }

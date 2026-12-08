@@ -17,6 +17,11 @@ export interface SourceFailoverConfig {
   addonOrder: string[];
   /** Hard cap on attempts per playback, the chosen stream included. */
   maxAttempts: number;
+  /**
+   * Ranked mode (automatic best source): the next attempt is simply the best stream not tried yet,
+   * whatever its addon, in the order given by `best`.
+   */
+  ranked?: boolean;
 }
 
 export const DEFAULT_ADDON_ORDER = ['Torrentio', 'FrostStream', 'BestCine'];
@@ -27,6 +32,9 @@ export const DEFAULT_FAILOVER_CONFIG: SourceFailoverConfig = {
   addonOrder: DEFAULT_ADDON_ORDER,
   maxAttempts: DEFAULT_ADDON_ORDER.length + 1,
 };
+
+/** Best-source playback: up to 6 sources, best first (same cap idea as the apps). */
+export const RANKED_MAX_ATTEMPTS = 6;
 
 /** Accents, case, spaces and punctuation ignored: "Best Cine" = "BestCine". */
 export function normalizeAddon(name: string): string {
@@ -119,6 +127,7 @@ export class SourceFailoverSession<T> {
 
   private nextCandidate(available: T[], best: (a: T, b: T) => number): T | null {
     const usable = available.filter((item) => !this.failedKeys.has(this.keyOf(item)));
+    if (this.config.ranked) return [...usable].sort(best)[0] ?? null;
     for (const addon of this.config.addonOrder) {
       const normalized = normalizeAddon(addon);
       if ([...this.triedAddons].some((tried) => tried.includes(normalized))) continue;
@@ -178,7 +187,7 @@ export const FAILOVER_MESSAGES = {
   allFailed: 'Nenhuma fonte conseguiu iniciar a reprodução.',
   allFailedHint: 'Tente novamente ou escolha outra fonte.',
   switching: (from: string, outcome: 'timeout' | 'failed', to: string, timeoutMs: number) =>
-    outcome === 'timeout' ? `${from} não iniciou em ${timeoutMs / 1000} s. Tentando ${to}…` : `${from} falhou. Tentando ${to}…`,
+    outcome === 'timeout' ? `${from} não iniciou em ${timeoutMs / 1000} s. Tentando ${to}…` : `${from} não abriu. Tentando ${to}…`,
   switched: (to: string) => `Reproduzindo por ${to}`,
 };
 

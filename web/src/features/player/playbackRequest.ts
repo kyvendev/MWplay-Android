@@ -1,4 +1,5 @@
 import { streamKind } from '../../services/stremio/streams';
+import { detectCapabilities, rankStreams, serverName, type PlaybackCapabilities } from '../../shared/streamRanking';
 import type { MetaDetails, ResourcePath, ResourceRequest, Stream } from '../../services/stremio/types';
 
 /**
@@ -33,6 +34,29 @@ export interface PlaybackCandidate {
   playable: boolean;
   /** Position in the addon's own list. */
   order: number;
+  /** Name shown on screen ("MW Server 3"): its place in the ranked list of the title. */
+  label?: string;
+}
+
+let capabilities: PlaybackCapabilities | null = null;
+
+/** This browser's decoding/screen/connection, read once. */
+export function browserCapabilities(): PlaybackCapabilities {
+  capabilities ??= detectCapabilities();
+  return capabilities;
+}
+
+/**
+ * Candidates in the order to try them (best first, see streamRanking) and named
+ * "MW Server 1, 2…" by that order, so a source keeps its name wherever it is shown.
+ */
+export function rankCandidates(candidates: PlaybackCandidate[], runtimeMinutes: number | null = null, caps: PlaybackCapabilities = browserCapabilities()): PlaybackCandidate[] {
+  return rankStreams(candidates, caps, runtimeMinutes).map((candidate, index) => ({ ...candidate, label: serverName(index) }));
+}
+
+/** On-screen name of a candidate (never the addon's own name). */
+export function candidateName(candidate: PlaybackCandidate): string {
+  return candidate.label ?? 'esta fonte';
 }
 
 let current: PlaybackRequest | null = null;

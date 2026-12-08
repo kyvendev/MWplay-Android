@@ -123,7 +123,7 @@ describe('Continuar assistindo', () => {
   it('a tap resumes when a server is remembered, and opens the details otherwise', async () => {
     renderApp(createFakeCore({ ctx: ctxFixture(true), board: boardFixture, continue_watching_preview: continueWatching }));
     fireEvent.click(await screen.findByRole('button', { name: 'Breaking Bad' }), { detail: 1 });
-    expect(window.location.hash).toBe('#/detail/series/tt0903747?video=tt0903747%3A1%3A2');
+    expect(window.location.hash).toBe('#/detail/series/tt0903747?video=tt0903747%3A1%3A2&play=1');
 
     cleanup();
     window.location.hash = '#/';

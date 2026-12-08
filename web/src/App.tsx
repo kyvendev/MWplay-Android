@@ -87,7 +87,7 @@ export function App({ showIntro = false }: { showIntro?: boolean } = {}) {
       {route.name === 'tv' && <TvPage />}
       {route.name === 'library' && <LibraryPage />}
       {route.name === 'search' && <SearchPage initialQuery={route.query} />}
-      {route.name === 'detail' && <DetailsPage key={`${route.type}:${route.id}`} type={route.type} id={route.id} videoId={route.videoId} resume={route.resume ?? false} />}
+      {route.name === 'detail' && <DetailsPage key={`${route.type}:${route.id}`} type={route.type} id={route.id} videoId={route.videoId} resume={route.resume ?? false} autoplay={route.autoplay ?? false} />}
       {route.name === 'settings' && <SettingsPage uiPreference={ui.preference} onUiPreference={ui.setPreference} />}
       <InstallHint />
     </div>
