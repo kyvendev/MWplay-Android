@@ -1826,6 +1826,8 @@ class MainViewModel(
                 if (!playerOpen.value || streams.value.currentKey != option.key) return@launch
                 val state = playbackRepository.state.value
                 if (state.allEnginesFailed) {
+                    // Also a source picked by hand: never tried again in this round.
+                    autoAttempted += option.key
                     onSourceFailed()
                     return@launch
                 }

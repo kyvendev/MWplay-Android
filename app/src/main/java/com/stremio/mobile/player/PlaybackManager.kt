@@ -5,6 +5,7 @@ import android.net.Uri
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,9 +21,11 @@ class PlaybackManager(private val context:Context){
     private var player:Player?=null;private var observer:Job?=null;private var revision=0L
     private data class LoadRequest(val uri:Uri,val title:String?,val start:Long,val subtitles:List<ExternalSubtitle>,val lang:String?,val settings:com.stremio.core.types.profile.Profile.Settings?)
     private var request:LoadRequest?=null;private var attempted=mutableSetOf<PlayerEngine>()
+    // Engines already given a second try after a server error (HTTP 5xx) on this stream.
+    private var retriedServerError=mutableSetOf<PlayerEngine>();private var retryJob:Job?=null
 
     fun load(uri:Uri,title:String?=null,startPositionMs:Long=0,subtitles:List<ExternalSubtitle> = emptyList(),preferredSubtitleLang:String?=null,engine:PlayerEngine=PlayerEngine.EXO,settings:com.stremio.core.types.profile.Profile.Settings?=null){
-        observer?.cancel();player?.release();request=LoadRequest(uri,title,startPositionMs,subtitles,preferredSubtitleLang,settings);attempted=mutableSetOf()
+        observer?.cancel();retryJob?.cancel();player?.release();request=LoadRequest(uri,title,startPositionMs,subtitles,preferredSubtitleLang,settings);attempted=mutableSetOf();retriedServerError=mutableSetOf()
         startEngine(engine,startPositionMs)
     }
     private fun startEngine(engine:PlayerEngine,position:Long){
@@ -33,7 +36,11 @@ class PlaybackManager(private val context:Context){
     private fun observe(p:Player){observer?.cancel();observer=scope.launch{p.runtimeState.collect{runtime->
         if(player!==p)return@collect;val error=runtime.error?:return@collect
         if(!isFatal(error))return@collect
-        fallbackFrom(p.engine,runtime.positionMs.takeIf{it>0}?:request?.start?:0,p)
+        val position=runtime.positionMs.takeIf{it>0}?:request?.start?:0
+        // A server error (Torrentio/TorBox preparing the link) often clears on a second request:
+        // one retry on the same engine before moving on to the next one.
+        if(isServerError(error)&&retriedServerError.add(p.engine)){retryJob?.cancel();retryJob=scope.launch{observer?.cancel();if(player===p){p.release();player=null};delay(1_500);if(request!=null&&player==null)startEngine(p.engine,position)};return@collect}
+        fallbackFrom(p.engine,position,p)
     }}}
     private fun fallbackFrom(engine:PlayerEngine,position:Long,old:Player?){
         val next=when(engine){PlayerEngine.EXO->PlayerEngine.VLC;PlayerEngine.VLC->PlayerEngine.MPV;PlayerEngine.MPV->null}
@@ -41,11 +48,14 @@ class PlaybackManager(private val context:Context){
         observer?.cancel();if(old!=null&&player===old){old.release();player=null}
         startEngine(next,position)
     }
-    private fun isFatal(message:String):Boolean{val s=message.lowercase();return s.contains("não suport")||s.contains("unsupported")||s.contains("error")||s.contains("erro")||s.contains("falhou")||s.contains("failed")||s.contains("vlc não conseguiu")}
+    // HTTP refusals ("HTTP 500: o servidor recusou…"), network and source failures count too, so a
+    // broken link moves on to VLC, MPV and then the next source instead of stopping on an error.
+    private fun isFatal(message:String):Boolean{val s=message.lowercase();return s.contains("não suport")||s.contains("unsupported")||s.contains("error")||s.contains("erro")||s.contains("falhou")||s.contains("failed")||s.contains("vlc não conseguiu")||s.startsWith("http ")||s.contains("recusou")||s.contains("falha")||s.contains("não foi possível conectar")}
+    private fun isServerError(message:String):Boolean=message.startsWith("HTTP 5")
     private fun publish(uri:Uri,title:String?,playing:Boolean){revision++;mutableState.value=PlaybackState(uri.toString(),title,playing,revision)}
     fun attachView(view:android.view.View)=Unit;fun detachView()=Unit
     fun play(){player?.play();mutableState.value=mutableState.value.copy(isPlaying=true)};fun pause(){player?.pause();mutableState.value=mutableState.value.copy(isPlaying=false)}
     fun addExternalSubtitleTracks(tracks:List<ExternalSubtitle>){player?.addExternalSubtitleTracks(tracks)};fun addLocalSubtitle(track:ExternalSubtitle){player?.addLocalSubtitle(track)}
-    fun release(){observer?.cancel();observer=null;player?.release();player=null;request=null;attempted.clear();revision++;mutableState.value=PlaybackState(playerRevision=revision)}
+    fun release(){observer?.cancel();observer=null;retryJob?.cancel();player?.release();player=null;request=null;attempted.clear();revision++;mutableState.value=PlaybackState(playerRevision=revision)}
     fun getPlayer():Player?=player
 }
