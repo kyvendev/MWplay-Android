@@ -40,6 +40,9 @@ class PlaybackManager(private val context:Context){
         // A server error (Torrentio/TorBox preparing the link) often clears on a second request:
         // one retry on the same engine before moving on to the next one.
         if(isServerError(error)&&retriedServerError.add(p.engine)){retryJob?.cancel();retryJob=scope.launch{observer?.cancel();if(player===p){p.release();player=null};delay(1_500);if(request!=null&&player==null)startEngine(p.engine,position)};return@collect}
+        // The server refused the link itself (HTTP error): VLC and MPV would get the same answer,
+        // so the next source is tried at once instead of spending time on other engines.
+        if(error.startsWith("HTTP ")){mutableState.value=mutableState.value.copy(allEnginesFailed=true);return@collect}
         fallbackFrom(p.engine,position,p)
     }}}
     private fun fallbackFrom(engine:PlayerEngine,position:Long,old:Player?){
