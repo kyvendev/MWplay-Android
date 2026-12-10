@@ -355,6 +355,7 @@
   }
   .subs-panel__col {
     max-height: 58vh;
+    max-height: 58dvh;
     overflow-y: auto;
     padding: 0.2rem;
   }
@@ -562,4 +563,49 @@ html[data-ui='tv'] .player__volume {
 .cast-option svg {
   width: 1.2rem;
   height: 1.2rem;
+}
+
+/* Phones held sideways: the screen is short, so the controls shrink to fit. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .player__top {
+    padding-top: calc(var(--safe-top) + 0.5rem);
+  }
+  .player__bottom {
+    padding-bottom: calc(var(--safe-bottom) + 0.5rem);
+    gap: 0.25rem;
+  }
+  .player__center {
+    gap: 1.25rem;
+  }
+  .player__round {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  .player__round--main {
+    width: 3.75rem;
+    height: 3.75rem;
+  }
+  .player__loading-text {
+    padding-bottom: calc(var(--safe-bottom) + 1.25rem);
+  }
+  .player__loading-text strong {
+    font-size: clamp(1.4rem, 4vw, 2rem);
+  }
+}
+
+/* Narrow phones: the action buttons wrap onto a second row instead of running off the screen. */
+@media (max-width: 600px) {
+  .player__actions {
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 0.4rem;
+    gap: 0.4rem;
+  }
+  .player__actions .top-bar__spacer {
+    display: none;
+  }
+  .player__actions .icon-button {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
 }

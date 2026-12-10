@@ -69,6 +69,9 @@ function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
   }, []);
 
   const beginSession = useCallback(() => {
+    // A switch made by this session comes back as a new request for its own current source:
+    // keep the session (sources already tried, the notice on screen) instead of starting over.
+    if (session.current && initial.candidate && session.current.current?.key === initial.candidate.key) return;
     session.current?.cancel();
     session.current = null;
     if (!config.enabled || !initial.candidate) return;
@@ -78,12 +81,15 @@ function FailoverPlayer({ initial }: { initial: PlaybackRequest }) {
 
   useEffect(() => {
     beginSession();
+  }, [beginSession]);
+
+  useEffect(() => {
     return () => {
       session.current?.cancel();
       window.clearTimeout(timer.current);
       window.clearTimeout(noticeTimer.current);
     };
-  }, [beginSession]);
+  }, []);
 
   /**
    * Every source of the title, best first and named "MW Server N" (the names given on the details

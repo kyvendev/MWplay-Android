@@ -16,10 +16,36 @@ body,
   -webkit-tap-highlight-color: transparent;
 }
 
+/* iOS Safari: keep text the same size when the phone is turned sideways. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
-  background: var(--bg-gradient) fixed, var(--bg);
+  background: var(--bg);
   overflow-x: hidden;
   overscroll-behavior-y: none;
+}
+
+/* iOS Safari ignores background-attachment: fixed, so the gradient lives on a fixed layer instead. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--bg-gradient);
+  pointer-events: none;
+}
+
+/* No double-tap zoom (and no tap delay) on controls. */
+a,
+button,
+input,
+select,
+label,
+.focusable {
+  touch-action: manipulation;
 }
 
 button,
@@ -301,6 +327,7 @@ html[data-ui='tv'] .nav__item[aria-current='page'] {
   scroll-padding: 0 var(--gutter);
   scrollbar-width: none;
   scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
 }
 
 .shelf__row::-webkit-scrollbar {
@@ -564,6 +591,8 @@ html[data-ui='tv'] .hero {
 }
 
 .field {
+  -webkit-appearance: none;
+  appearance: none;
   width: 100%;
   min-height: 3.2rem;
   padding: 0 1.25rem;
@@ -620,6 +649,7 @@ html[data-ui='tv'] .hero {
 .details {
   position: relative;
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .details__backdrop {
@@ -888,7 +918,9 @@ html[data-ui='tv'] .hero {
 .modal {
   width: min(32rem, 100%);
   max-height: 80vh;
+  max-height: 80dvh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 1.25rem 1.25rem calc(1.25rem + var(--safe-bottom));
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   background: var(--surface-mid);
@@ -913,6 +945,7 @@ html[data-ui='tv'] .hero {
 .modal--wide {
   width: min(64rem, 100%);
   max-height: 88vh;
+  max-height: 88dvh;
 }
 
 .option {
@@ -1135,4 +1168,30 @@ html[data-ui='tv'] .home-logo {
 .poster-grid--managing .poster {
   outline: 2px dashed rgba(255, 140, 120, 0.6);
   outline-offset: 2px;
+}
+
+/* ---------- Phones held sideways (iPhone landscape: wide but very short) ---------- */
+/* Side rail on a short screen: no logo, tighter items, scrolls if it still does not fit. */
+@media (orientation: landscape) and (max-height: 500px) and (min-width: 768px) {
+  html:not([data-ui='tv']) .nav {
+    overflow-y: auto;
+    padding-top: calc(0.5rem + var(--safe-top));
+    padding-bottom: calc(0.5rem + var(--safe-bottom));
+    gap: 0.25rem;
+  }
+  html:not([data-ui='tv']) .nav__brand {
+    display: none;
+  }
+  html:not([data-ui='tv']) .nav__item {
+    padding: 0.35rem 0.2rem;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .hero {
+    height: min(clamp(13rem, 48vw, 26rem), 68dvh);
+  }
+  .modal {
+    max-height: 92dvh;
+  }
 }
