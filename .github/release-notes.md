@@ -1,7 +1,6 @@
-## MW Play Mobile 1.6.1
+## MW Play Mobile 1.6.2
 
-### Melhorias
-- **Aviso de atualização mais simples:** agora só informa que existe uma nova versão disponível.
-- **Descobrir e "Ver tudo" sem limite:** ao chegar no fim da lista, o app carrega mais títulos da categoria, até mostrar todos os filmes e séries disponíveis.
-- **Fontes com nomes simples:** as fontes aparecem como MW Server 1, MW Server 2 e assim por diante (da melhor para a pior), sem nomes técnicos nem nomes de arquivos.
-- Os selos das fontes (resolução, PT-BR, Multiaudio, Instantâneo…) não aparecem mais cortados.
+### Correções
+- **Fonte com erro não trava mais a reprodução:** quando o servidor de uma fonte recusa o arquivo (como o erro "HTTP 500" que a TorBox está devolvendo em alguns títulos), o app tenta de novo uma vez e, se continuar falhando, passa sozinho para a próxima fonte, em vez de parar na tela "Não foi possível reproduzir esta fonte".
+- **Troca mais rápida:** nesse tipo de erro o app vai direto para a próxima fonte, sem perder tempo tentando outros players com o mesmo link.
+- Uma fonte escolhida manualmente que falhou não é tentada de novo na mesma rodada.
